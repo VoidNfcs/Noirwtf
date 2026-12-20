@@ -827,6 +827,7 @@ body:has(.store-root) {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   text-decoration: none;
 }
 
@@ -864,6 +865,7 @@ body:has(.store-root) {
 .brand-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   line-height: 1.25;
 }
 
@@ -871,6 +873,7 @@ body:has(.store-root) {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -878,11 +881,21 @@ body:has(.store-root) {
 }
 
 .brand-sub {
+  max-width: 100%;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: #64647a;
+}
+
+@media (max-width: 1023px) {
+  .brand-sub {
+    display: none;
+  }
 }
 
 .brand-dot,
