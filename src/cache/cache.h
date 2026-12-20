@@ -49,6 +49,7 @@ namespace cache
 		bool has_team_color{ false };
 		float health{ 0.0f };
 		float max_health{ 0.0f };
+		// BodyEffects.K.O BoolValue (e.g. Rivals) or equivalent knock-out flag.
 		bool knocked{ false };
 
 		std::string tool_name;
@@ -61,6 +62,18 @@ namespace cache
 
 	inline cache::entity_t cached_local_player;
 	inline std::vector<cache::entity_t> cached_players;
+
+	// True when an entity is dead/downed (humanoid health <= 0) or knocked.
+	// Entities without a humanoid (PF/custom-entity wrappers) are only
+	// considered dead/knocked when their explicit knocked flag is set.
+	inline bool is_dead_or_knocked(const entity_t& entity)
+	{
+		if (entity.knocked)
+			return true;
+		if (entity.humanoid.address != 0 && entity.health <= 0.0f)
+			return true;
+		return false;
+	}
 
 	// True when the entity is on the same team as local_player. Covers native
 	// Player.Team pointers as well as explicit teammate hints (e.g. bot rigs

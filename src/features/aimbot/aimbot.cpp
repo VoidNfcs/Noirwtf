@@ -35,52 +35,6 @@ static bool is_teammate(const cache::entity_t& entity, const cache::entity_t& lo
 	return settings::aimbot::teamcheck && cache::is_same_team(entity, local_player);
 }
 
-static bool is_player_knocked(const cache::entity_t& player)
-{
-	if (player.instance.address == 0)
-		return false;
-
-	rbx::model_instance_t model_instance = player.get_character_model();
-
-	if (model_instance.address == 0)
-		return false;
-
-	rbx::instance_t body_effects = model_instance.find_first_child("BodyEffects");
-	if (body_effects.address == 0)
-	{
-		std::vector<rbx::instance_t> children = model_instance.get_children();
-		for (const auto& child : children)
-		{
-			if (child.get_name() == "BodyEffects")
-			{
-				body_effects = child;
-				break;
-			}
-		}
-		if (body_effects.address == 0)
-			return false;
-	}
-
-	rbx::instance_t ko = body_effects.find_first_child("K.O");
-	if (ko.address == 0)
-		return false;
-
-	std::string ko_class = ko.get_class_name();
-	if (ko_class != "BoolValue")
-		return false;
-
-	bool value = false;
-
-	try {
-		value = memory->read<bool>(ko.address + Offsets::Misc::Value);
-	}
-	catch (...) {
-		value = false;
-	}
-
-	return value;
-}
-
 static bool is_custom_entity_knocked(const settings::custom_entities::custom_entity_t& custom_entity)
 {
 	if (custom_entity.instance.address == 0)
@@ -1238,7 +1192,9 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 			continue;
 		}
 
-		if (settings::aimbot::knock_check && entity.humanoid.address != 0 && is_player_knocked(entity))
+		// Always skip knocked/dead/downed players and bots, regardless of the
+		// optional Knock Check / Health Check filters.
+		if (cache::is_dead_or_knocked(entity))
 		{
 			continue;
 		}
@@ -1317,7 +1273,7 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 			if (!custom_entity.enabled) continue;
 			if (!custom_entity.instance.address) continue;
 
-			if (settings::aimbot::knock_check && is_custom_entity_knocked(custom_entity))
+			if (is_custom_entity_knocked(custom_entity))
 				continue;
 
 			if (custom_entity.root_part.position.x == 0 && custom_entity.root_part.position.y == 0 && custom_entity.root_part.position.z == 0)
@@ -1441,7 +1397,15 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 		{
 			if (entity.instance.address == aimbot::last_target.instance.address)
 			{
+				const bool filtered_by_playerlist =
+					settings::rage::playerlist::enabled &&
+					!settings::rage::playerlist::target_name.empty() &&
+					entity.name != settings::rage::playerlist::target_name;
 				if (!is_teammate(entity, local_player_snapshot) &&
+					!settings::rage::is_whitelisted(entity.name) &&
+					!filtered_by_playerlist &&
+					!cache::is_dead_or_knocked(entity) &&
+					!(settings::aimbot::health_check_enabled && entity.health < settings::aimbot::min_health) &&
 					!(settings::aimbot::anti_katana && entity_holds_katana(entity)) &&
 					get_target_point_for_entity(entity, view, dims, settings::aimbot::fov, last_distance, last_screen, settings::aimbot::mode == 2))
 				{
@@ -1465,6 +1429,7 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 				for (const auto& custom_entity : container.entities)
 				{
 					if (!custom_entity.enabled || !custom_entity.instance.address) continue;
+					if (is_custom_entity_knocked(custom_entity)) continue;
 					if (custom_entity.instance.address == aimbot::last_target.instance.address)
 					{
 						last_still_valid = true;
@@ -1506,7 +1471,7 @@ static bool is_target_valid(const cache::entity_t& entity)
 		return false;
 	}
 
-	if (settings::aimbot::knock_check && entity.humanoid.address != 0 && is_player_knocked(entity))
+	if (cache::is_dead_or_knocked(entity))
 	{
 		return false;
 	}
@@ -1648,7 +1613,7 @@ void aimbot::run()
 						if (!custom_entity.enabled) continue;
 						if (custom_entity.instance.address != aimbot::sticky_target.instance.address) continue;
 
-						if (settings::aimbot::knock_check && is_custom_entity_knocked(custom_entity))
+						if (is_custom_entity_knocked(custom_entity))
 							continue;
 
 						if (custom_entity.root_part.position.x == 0 && custom_entity.root_part.position.y == 0 && custom_entity.root_part.position.z == 0)
@@ -1694,32 +1659,27 @@ void aimbot::run()
 				}
 			}
 
+			bool sticky_valid = false;
 			if (target_found)
 			{
 				if (refreshed_target.humanoid.address == 0 || is_target_valid(refreshed_target))
 				{
 					player = refreshed_target;
 					aimbot::sticky_target = refreshed_target;
-				}
-				else
-				{
-					// Drop invalid sticky targets (e.g. a teammate after Team Check
-					// is enabled or teams change) so a valid target can be acquired.
-					aimbot::sticky_target = cache::entity_t{};
-					aimbot::player = cache::entity_t{};
-					Sleep(1);
-					continue;
+					sticky_valid = true;
 				}
 			}
-			else
+
+			if (!sticky_valid)
 			{
+				// Drop invalid, knocked/dead, or removed sticky targets and immediately
+				// reacquire the closest valid target in this same tick.
 				aimbot::sticky_target = cache::entity_t{};
 				aimbot::player = cache::entity_t{};
-				Sleep(1);
-				continue;
 			}
 		}
-		else
+
+		if (player.instance.address == 0)
 		{
 			player = get_closest_player(view, dims);
 			if (settings::aimbot::sticky_aim && player.instance.address != 0)
@@ -1739,10 +1699,9 @@ void aimbot::run()
 		aimbot::player = player;
 		aimbot::last_target = player;
 
-		// Camera mode: skip dead/knocked targets using cached fields — no extra memory
-		// reads, and cached state is stable (no rapid toggle that would thrash g_cam_reset).
-		// Use health <= 0 because Rivals doesn't always set K.O when health hits 0.
-		if (settings::aimbot::mode == 1 && (player.knocked || player.health <= 0.0f))
+		// Safety net: never keep aiming at a knocked/dead/downed target in any mode.
+		// Cached fields are stable (no rapid toggle that would thrash g_cam_reset).
+		if (cache::is_dead_or_knocked(player))
 		{
 			aimbot::player = cache::entity_t{};
 			aimbot::sticky_target = cache::entity_t{};

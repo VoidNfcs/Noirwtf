@@ -102,6 +102,26 @@ namespace
 		return i == a.size() && b[i] == '\0';
 	}
 
+	// Read the game's K.O BoolValue from a character's BodyEffects container.
+	bool body_effects_ko_active(const rbx::instance_t& body_effects)
+	{
+		if (!body_effects.address)
+			return false;
+		try
+		{
+			rbx::instance_t ko = body_effects.find_first_child("K.O");
+			if (!ko.address)
+				return false;
+			if (ko.get_class_name() != "BoolValue")
+				return false;
+			return memory->read<bool>(ko.address + Offsets::Misc::Value);
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
 	bool is_npc_container_name(const std::string& name)
 	{
 		std::string lower;
@@ -137,6 +157,7 @@ namespace
 				return;
 
 			rbx::instance_t humanoid{};
+			rbx::instance_t body_effects{};
 			std::unordered_map<std::string, rbx::part_t> parts;
 			std::string tool_name;
 			bool has_friend_marker = false;
@@ -170,6 +191,10 @@ namespace
 					}
 					catch (...) {}
 				}
+				else if (child.get_name() == "BodyEffects")
+				{
+					body_effects = child;
+				}
 			}
 
 			if (humanoid.address == 0 || parts.empty())
@@ -190,6 +215,7 @@ namespace
 			entity.rig_type = entity.humanoid.get_rig_type();
 			entity.health = memory->read<float>(humanoid.address + Offsets::Humanoid::Health);
 			entity.max_health = memory->read<float>(humanoid.address + Offsets::Humanoid::MaxHealth);
+			entity.knocked = body_effects_ko_active(body_effects);
 			entity.parts = std::move(parts);
 			entity.tool_name = std::move(tool_name);
 			entity.teammate_hint = has_friend_marker;
@@ -543,6 +569,7 @@ void cache::run()
 						}
 						else if (child_name == "BodyEffects")
 						{
+							entity.knocked = body_effects_ko_active(child);
 							static std::vector<const char*> armor_candidates = { "Armor", "Armour", "Defense", "Defence" };
 							for (const char* nm : armor_candidates)
 							{
@@ -688,9 +715,12 @@ void cache::run()
 					std::size_t player_count = 0;
 					std::size_t npc_count = 0;
 					std::size_t fm_npc_count = 0;
+					std::size_t downed_count = 0;
 					std::unordered_map<std::uint64_t, std::size_t> team_counts;
 					for (const auto& e : temp_cache)
 					{
+						if (cache::is_dead_or_knocked(e))
+							++downed_count;
 						if (e.is_npc)
 						{
 							++npc_count;
@@ -713,6 +743,7 @@ void cache::run()
 							<< " players=" << player_count
 							<< " npcs=" << npc_count
 							<< " fm_npcs=" << fm_npc_count
+							<< " downed=" << downed_count
 							<< " teamcheck=" << settings::aimbot::teamcheck
 							<< "/" << settings::silentaim::teamcheck
 							<< "/" << settings::visuals::teamcheck
@@ -735,6 +766,8 @@ void cache::run()
 								<< " hint=" << e.teammate_hint
 								<< " team=" << e.team
 								<< " same_team=" << cache::is_same_team(e, local_entity)
+								<< " health=" << e.health
+								<< " knocked=" << e.knocked
 								<< "\n";
 						}
 						log.flush();

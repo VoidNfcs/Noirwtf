@@ -114,50 +114,6 @@ static bool is_silent_aim_active()
 	return keybind::is_active(silentaim_kb);
 }
 
-static bool is_player_knocked(const cache::entity_t& player)
-{
-	if (player.instance.address == 0)
-		return false;
-
-	rbx::model_instance_t model_instance = player.get_character_model();
-
-	if (model_instance.address == 0)
-		return false;
-
-	rbx::instance_t body_effects = model_instance.find_first_child("BodyEffects");
-	if (body_effects.address == 0)
-	{
-		std::vector<rbx::instance_t> children = model_instance.get_children();
-		for (const auto& child : children)
-		{
-			if (child.get_name() == "BodyEffects")
-			{
-				body_effects = child;
-				break;
-			}
-		}
-		if (body_effects.address == 0)
-			return false;
-	}
-
-	rbx::instance_t ko = body_effects.find_first_child("K.O");
-	if (ko.address == 0)
-		return false;
-
-	std::string ko_class = ko.get_class_name();
-	if (ko_class != "BoolValue")
-		return false;
-
-	bool value = false;
-	try {
-		value = memory->read<bool>(ko.address + Offsets::Misc::Value);
-	}
-	catch (...) {
-		value = false;
-	}
-	return value;
-}
-
 static bool is_custom_entity_knocked(const settings::custom_entities::custom_entity_t& custom_entity)
 {
 	if (custom_entity.instance.address == 0)
@@ -231,7 +187,8 @@ static bool is_valid_target(const cache::entity_t& entity, const cache::entity_t
 	if (settings::rage::playerlist::enabled && !settings::rage::playerlist::target_name.empty() && entity.name != settings::rage::playerlist::target_name)
 		return false;
 
-	if (settings::silentaim::knock_check && is_player_knocked(entity))
+	// Always skip knocked/dead/downed targets, regardless of optional filters.
+	if (cache::is_dead_or_knocked(entity))
 		return false;
 
 	if (settings::silentaim::health_check_enabled && entity.health < settings::silentaim::min_health)
@@ -459,9 +416,6 @@ static cache::entity_t get_closest_to_mouse()
 
 	for (const auto& entity : entities_snapshot)
 	{
-		if (settings::silentaim::knock_check && is_player_knocked(entity))
-			continue;
-
 		if (!is_valid_target(entity, local_player_snapshot, ignore_friendly))
 			continue;
 
@@ -511,7 +465,7 @@ static cache::entity_t get_closest_to_mouse()
 			if (!custom_entity.enabled) continue;
 			if (!custom_entity.instance.address) continue;
 
-			if (settings::silentaim::knock_check && is_custom_entity_knocked(custom_entity))
+			if (is_custom_entity_knocked(custom_entity))
 				continue;
 
 			if (custom_entity.root_part.position.x == 0 && custom_entity.root_part.position.y == 0 && custom_entity.root_part.position.z == 0)
@@ -856,28 +810,17 @@ static void targeting_thread()
 				}
 			}
 
-			if (target_found)
+			if (target_found && is_valid_target(refreshed_target, local_player_snapshot, ignore_friendly))
 			{
-				if (is_valid_target(refreshed_target, local_player_snapshot, ignore_friendly))
-				{
-					silentaim::state.target = refreshed_target;
-				}
-				else
-				{
-					// Drop invalid sticky targets (e.g. a teammate after Team Check
-					// is enabled or teams change) so a valid target can be acquired.
-					silentaim::state.target = cache::entity_t{};
-					silentaim::state.target_world_pos = math::vector3{};
-					silentaim::state.data_ready = false;
-					continue;
-				}
+				silentaim::state.target = refreshed_target;
 			}
 			else
 			{
+				// Drop invalid/knocked/dead/removed sticky targets and fall through
+				// to immediately acquire the closest valid target below.
 				silentaim::state.target = cache::entity_t{};
 				silentaim::state.target_world_pos = math::vector3{};
 				silentaim::state.data_ready = false;
-				continue;
 			}
 		}
 		else if (!settings::silentaim::sticky_aim)
