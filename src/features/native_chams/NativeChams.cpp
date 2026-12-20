@@ -1239,12 +1239,13 @@ static void fill_geoms() {
     if (!settings::visuals::native_chams) { off_geoms(); return; }
 
     std::vector<cache::entity_t> snap;
-    std::uint64_t local_addr = 0;
+    cache::entity_t local_snapshot{};
     {
         std::lock_guard<std::mutex> lk(cache::mtx);
-        snap       = cache::cached_players;
-        local_addr = cache::cached_local_player.instance.address;
+        snap           = cache::cached_players;
+        local_snapshot = cache::cached_local_player;
     }
+    const std::uint64_t local_addr = local_snapshot.instance.address;
     if (snap.empty()) { off_geoms(); return; }
 
     int mode = settings::visuals::native_chams_mode;
@@ -1268,6 +1269,7 @@ static void fill_geoms() {
 
     for (const auto& e : snap) {
         if (!e.instance.address || e.instance.address == local_addr) continue;
+        if (settings::visuals::teamcheck && cache::is_same_team(e, local_snapshot)) continue;
         if (e.health <= 0.f && e.max_health > 0.f) continue;
         if (e.parts.empty()) continue;
         ++g_npick;

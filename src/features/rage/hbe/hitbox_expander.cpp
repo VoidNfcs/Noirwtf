@@ -122,9 +122,11 @@ void rage::hitbox_expander::run()
 			std::string local_name;
 			std::uint64_t local_target_address = 0;
 			std::uint64_t local_primitive_address = 0;
+			cache::entity_t local_snapshot{};
 			{
 				std::lock_guard<std::mutex> lock(cache::mtx);
 				snapshot = cache::cached_players;
+				local_snapshot = cache::cached_local_player;
 				local_address = cache::cached_local_player.instance.address;
 				local_name = cache::cached_local_player.name;
 
@@ -146,6 +148,10 @@ void rage::hitbox_expander::run()
 
 				if ((local_address != 0 && entity.instance.address == local_address) ||
 					(!local_name.empty() && entity.name == local_name))
+					continue;
+
+				if ((settings::aimbot::teamcheck || settings::silentaim::teamcheck || settings::visuals::teamcheck) &&
+					cache::is_same_team(entity, local_snapshot))
 					continue;
 
 				if (settings::rage::hitbox_expander::knock_check && is_player_knocked(entity))

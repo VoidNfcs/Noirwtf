@@ -214,9 +214,11 @@ namespace highlight_chams
 
                 // grab player list from Noir's cache
                 std::vector<cache::entity_t> players_copy;
+                cache::entity_t local_snapshot{};
                 {
                     std::lock_guard<std::mutex> cache_lock(cache::mtx);
                     players_copy = cache::cached_players;
+                    local_snapshot = cache::cached_local_player;
                 }
 
                 if (players_copy.empty())
@@ -226,8 +228,7 @@ namespace highlight_chams
                     return;
                 }
 
-                const std::uint64_t local_addr = cache::cached_local_player.instance.address;
-                const std::uint64_t local_team = cache::cached_local_player.team;
+                const std::uint64_t local_addr = local_snapshot.instance.address;
 
                 const Style st = build_style();
                 const auto now = std::chrono::steady_clock::now();
@@ -251,7 +252,7 @@ namespace highlight_chams
 
                     // skip teammates if setting says so
                     if (!settings::visuals::highlight_chams_teammates &&
-                        local_team != 0 && e.team != 0 && e.team == local_team)
+                        cache::is_same_team(e, local_snapshot))
                     {
                         // skip unless MM2 or Arsenal (FFA games)
                         if (!game::is_murder_mystery_2 && !game::is_phantom_forces)

@@ -1534,10 +1534,12 @@ void esp::run()
 
 	// Snapshot with minimal lock time
 	std::vector<cache::entity_t> snapshot;
+	cache::entity_t local_snapshot{};
 	{
 		std::lock_guard<std::mutex> lock(cache::mtx);
 		snapshot.reserve(cache::cached_players.size());
 		snapshot = cache::cached_players;
+		local_snapshot = cache::cached_local_player;
 	}
 
 	std::uint64_t local_player_address = 0;
@@ -1620,7 +1622,7 @@ void esp::run()
 		}
 
 		// Skip teammates
-		if (!is_local_player && settings::visuals::teamcheck && entity.team != 0 && entity.team == cache::cached_local_player.team)
+		if (!is_local_player && settings::visuals::teamcheck && cache::is_same_team(entity, local_snapshot))
 		{
 			continue;
 		}

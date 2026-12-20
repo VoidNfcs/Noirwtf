@@ -221,7 +221,7 @@ static bool is_valid_target(const cache::entity_t& entity, const cache::entity_t
 	if (entity.instance.address == local_player.instance.address)
 		return false;
 
-	if (settings::silentaim::teamcheck && entity.team != 0 && entity.team == local_player.team)
+	if (settings::silentaim::teamcheck && cache::is_same_team(entity, local_player))
 		return false;
 
 	if (settings::rage::is_whitelisted(entity.name))
@@ -864,7 +864,10 @@ static void targeting_thread()
 				}
 				else
 				{
-					silentaim::state.target = refreshed_target;
+					// Drop invalid sticky targets (e.g. a teammate after Team Check
+					// is enabled or teams change) so a valid target can be acquired.
+					silentaim::state.target = cache::entity_t{};
+					silentaim::state.target_world_pos = math::vector3{};
 					silentaim::state.data_ready = false;
 					continue;
 				}

@@ -433,18 +433,26 @@ void radar::run()
 		draw->AddLine(e0, e1, IM_COL32(255, 255, 255, 35), 1.f);
 
 	std::vector<cache::entity_t> snapshot;
+	cache::entity_t local_snapshot{};
 	{
 		std::lock_guard<std::mutex> lock(cache::mtx);
 		snapshot = cache::cached_players;
+		local_snapshot = cache::cached_local_player;
 	}
 
 	std::uint64_t local_addr = 0;
 	if (game::players.address)
 		local_addr = memory->read<std::uint64_t>(game::players.address + Offsets::Player::LocalPlayer);
+	else
+		local_addr = local_snapshot.instance.address;
 
 	for (const auto& entity : snapshot)
 	{
 		if (!entity.instance.address)
+			continue;
+
+		const bool is_local = entity.instance.address == local_addr;
+		if (!is_local && settings::visuals::teamcheck && cache::is_same_team(entity, local_snapshot))
 			continue;
 
 		auto pit = entity.parts.find("HumanoidRootPart");
@@ -462,7 +470,6 @@ void radar::run()
 		if (!in_square(rmin, rmax, p))
 			continue;
 
-		bool is_local = entity.instance.address == local_addr;
 		ImU32 col = is_local ? IM_COL32(80, 200, 255, 255) : IM_COL32(255, 80, 80, 255);
 		draw->AddCircleFilled(p, is_local ? 4.f : 3.f, col, 12);
 	}

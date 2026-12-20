@@ -32,9 +32,7 @@ static float get_world_distance_to_entity(const cache::entity_t& entity, cache::
 
 static bool is_teammate(const cache::entity_t& entity, const cache::entity_t& local_player)
 {
-	return settings::aimbot::teamcheck &&
-		entity.team != 0 &&
-		entity.team == local_player.team;
+	return settings::aimbot::teamcheck && cache::is_same_team(entity, local_player);
 }
 
 static bool is_player_knocked(const cache::entity_t& player)

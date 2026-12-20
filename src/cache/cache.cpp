@@ -2,13 +2,17 @@
 #include <thread>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cfloat>
+#include <fstream>
+#include <sstream>
 #include <unordered_set>
 #include <game/game.h>
 #include <memory/memory.h>
 #include <Offsets/Offsets.hpp>
 #include <gamesupport/gamesupport.h>
+#include <runtime_paths.hpp>
 #include <settings.h>
 
 // Roblox BrickColor ID -> RGB (0-1 float). Covers the most common team colors.
@@ -86,6 +90,18 @@ static bool brickcolor_to_rgb(int id, float out[3])
 
 namespace
 {
+	bool iequals_ascii(const std::string& a, const char* b)
+	{
+		size_t i = 0;
+		for (; i < a.size() && b[i] != '\0'; ++i)
+		{
+			if (std::tolower(static_cast<unsigned char>(a[i])) !=
+				std::tolower(static_cast<unsigned char>(b[i])))
+				return false;
+		}
+		return i == a.size() && b[i] == '\0';
+	}
+
 	bool is_npc_container_name(const std::string& name)
 	{
 		std::string lower;
@@ -123,6 +139,7 @@ namespace
 			rbx::instance_t humanoid{};
 			std::unordered_map<std::string, rbx::part_t> parts;
 			std::string tool_name;
+			bool has_friend_marker = false;
 
 			std::vector<rbx::instance_t> children = model.get_children();
 			for (rbx::instance_t& child : children)
@@ -141,6 +158,17 @@ namespace
 				else if (child_class == "Tool")
 				{
 					tool_name = child.get_name();
+				}
+				else if (child_class == "BillboardGui")
+				{
+					// Voxel Wars (and similar team games) attach a BillboardGui named
+					// FriendMarker directly to bot rigs on the local player's team.
+					try
+					{
+						if (iequals_ascii(child.get_name(), "FriendMarker"))
+							has_friend_marker = true;
+					}
+					catch (...) {}
 				}
 			}
 
@@ -164,6 +192,7 @@ namespace
 			entity.max_health = memory->read<float>(humanoid.address + Offsets::Humanoid::MaxHealth);
 			entity.parts = std::move(parts);
 			entity.tool_name = std::move(tool_name);
+			entity.teammate_hint = has_friend_marker;
 
 			seen.insert(model.address);
 			out.push_back(std::move(entity));
@@ -482,7 +511,11 @@ void cache::run()
 				{
 					try {
 						std::uint64_t parent_addr = memory->read<std::uint64_t>(model_instance.address + Offsets::Instance::Parent);
-						if (parent_addr != 0 && parent_addr != 0xFFFFFFFFFFFFFFFF)
+						const std::uint64_t workspace_addr = workspace.address != 0 ? workspace.address : game::workspace.address;
+						// Characters parented directly to Workspace must not all share
+						// the Workspace address as their "team".
+						if (parent_addr != 0 && parent_addr != 0xFFFFFFFFFFFFFFFF &&
+							parent_addr != workspace_addr && parent_addr != game::players.address)
 							entity.team = parent_addr;
 					}
 					catch (...) {}
@@ -608,24 +641,17 @@ void cache::run()
 			// Reset to 0 so team check becomes a no-op instead of skipping everyone.
 			if (temp_cache.size() > 1)
 			{
-				std::uint64_t first_team = temp_cache[0].team;
-				if (first_team != 0)
+				std::unordered_set<std::uint64_t> distinct_teams;
+				for (const auto& e : temp_cache)
 				{
-					bool all_same = true;
-					for (size_t i = 1; i < temp_cache.size(); i++)
-					{
-						if (temp_cache[i].team != first_team)
-						{
-							all_same = false;
-							break;
-						}
-					}
-					if (all_same)
-					{
-						for (auto& e : temp_cache)
-							e.team = 0;
-						local_entity.team = 0;
-					}
+					if (e.team != 0)
+						distinct_teams.insert(e.team);
+				}
+				if (distinct_teams.size() < 2)
+				{
+					for (auto& e : temp_cache)
+						e.team = 0;
+					local_entity.team = 0;
 				}
 			}
 
@@ -633,6 +659,88 @@ void cache::run()
 			// Player instance (e.g. Workspace.BotRigs). Done after the player team
 			// sanity check so neutral NPCs cannot affect player team detection.
 			scan_workspace_npcs(workspace.address != 0 ? workspace : game::workspace, player_model_addresses, temp_cache);
+
+			// Safety net: when native team detection works, mirror the local team
+			// onto FriendMarker-classified bots so older .team comparisons also
+			// treat them as teammates.
+			if (local_entity.team != 0)
+			{
+				for (auto& e : temp_cache)
+				{
+					if (e.is_npc && e.teammate_hint && e.team == 0)
+						e.team = local_entity.team;
+				}
+			}
+		}
+
+		// Diagnostic snapshot (enabled with NOIR_ENABLE_LOGS=1) to verify team
+		// detection and FriendMarker classification in live games.
+		{
+			static auto last_log = std::chrono::steady_clock::time_point{};
+			const auto now = std::chrono::steady_clock::now();
+			if (runtime_paths::LogsEnabled() &&
+				(last_log.time_since_epoch().count() == 0 || now - last_log >= std::chrono::seconds(5)))
+			{
+				last_log = now;
+				const std::string log_path = runtime_paths::LogFilePath("cache.log");
+				if (!log_path.empty())
+				{
+					std::size_t player_count = 0;
+					std::size_t npc_count = 0;
+					std::size_t fm_npc_count = 0;
+					std::unordered_map<std::uint64_t, std::size_t> team_counts;
+					for (const auto& e : temp_cache)
+					{
+						if (e.is_npc)
+						{
+							++npc_count;
+							if (e.teammate_hint)
+								++fm_npc_count;
+						}
+						else
+						{
+							++player_count;
+							++team_counts[e.team];
+						}
+					}
+
+					std::ofstream log(log_path, std::ios::app);
+					if (log.is_open())
+					{
+						log << "[cache] local=" << (local_entity.name.empty() ? "?" : local_entity.name)
+							<< " local_team=" << local_entity.team
+							<< " offset_team=" << Offsets::Player::Team
+							<< " players=" << player_count
+							<< " npcs=" << npc_count
+							<< " fm_npcs=" << fm_npc_count
+							<< " teamcheck=" << settings::aimbot::teamcheck
+							<< "/" << settings::silentaim::teamcheck
+							<< "/" << settings::visuals::teamcheck
+							<< " teams=";
+						bool first_team = true;
+						for (const auto& [team, count] : team_counts)
+						{
+							if (!first_team)
+								log << ",";
+							first_team = false;
+							log << team << ":" << count;
+						}
+						log << "\n";
+
+						for (const auto& e : temp_cache)
+						{
+							if (!e.is_npc)
+								continue;
+							log << "  npc name=" << e.name
+								<< " hint=" << e.teammate_hint
+								<< " team=" << e.team
+								<< " same_team=" << cache::is_same_team(e, local_entity)
+								<< "\n";
+						}
+						log.flush();
+					}
+				}
+			}
 		}
 
 		{

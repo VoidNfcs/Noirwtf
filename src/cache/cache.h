@@ -42,6 +42,9 @@ namespace cache
 		std::unordered_map<std::string, rbx::part_t> parts;
 
 		std::uint64_t team{ 0 };
+		// Explicit teammate signal for entities that have no native Player.Team
+		// (for example, NPC/bot rigs carrying the game's FriendMarker BillboardGui).
+		bool teammate_hint{ false };
 		float team_color[3]{ 0.f, 0.f, 0.f };
 		bool has_team_color{ false };
 		float health{ 0.0f };
@@ -58,6 +61,16 @@ namespace cache
 
 	inline cache::entity_t cached_local_player;
 	inline std::vector<cache::entity_t> cached_players;
+
+	// True when the entity is on the same team as local_player. Covers native
+	// Player.Team pointers as well as explicit teammate hints (e.g. bot rigs
+	// marked with the game's FriendMarker BillboardGui).
+	inline bool is_same_team(const entity_t& entity, const entity_t& local_player)
+	{
+		if (entity.teammate_hint)
+			return true;
+		return entity.team != 0 && local_player.team != 0 && entity.team == local_player.team;
+	}
 
 	void run();
 }

@@ -177,13 +177,16 @@ static void handle_health_detection()
 {
 	// snapshot all players — works with or without aimbot/silentaim active
 	std::vector<cache::entity_t> players;
+	cache::entity_t local_snapshot{};
 	{
 		std::lock_guard<std::mutex> lock(cache::mtx);
 		players = cache::cached_players;
+		local_snapshot = cache::cached_local_player;
 	}
 
 	if (players.empty()) return;
 
+	const bool any_teamcheck = settings::aimbot::teamcheck || settings::silentaim::teamcheck || settings::visuals::teamcheck;
 	math::vector3 source_position = get_camera_position();
 	if (source_position.x == 0.0f && source_position.y == 0.0f && source_position.z == 0.0f)
 		source_position = get_local_player_position();
@@ -194,6 +197,7 @@ static void handle_health_detection()
 
 		std::uint64_t entity_addr = target.instance.address;
 		float current_health = target.health;
+		const bool is_teammate = any_teamcheck && cache::is_same_team(target, local_snapshot);
 
 		auto it = g_previous_healths.find(entity_addr);
 		if (it == g_previous_healths.end())
@@ -203,7 +207,7 @@ static void handle_health_detection()
 		}
 
 		float previous_health = it->second;
-		if (current_health < previous_health && (previous_health - current_health) > 0.1f)
+		if (!is_teammate && current_health < previous_health && (previous_health - current_health) > 0.1f)
 		{
 			math::vector3 hit_position{};
 			bool got_hit_position = false;

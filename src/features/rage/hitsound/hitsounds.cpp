@@ -68,13 +68,16 @@ static void handle_hitsound_health_detection()
 
 	// scan all players — works without aimbot/silentaim
 	std::vector<cache::entity_t> players;
+	cache::entity_t local_snapshot{};
 	{
 		std::lock_guard<std::mutex> lock(cache::mtx);
 		players = cache::cached_players;
+		local_snapshot = cache::cached_local_player;
 	}
 
 	if (players.empty()) return;
 
+	const bool any_teamcheck = settings::aimbot::teamcheck || settings::silentaim::teamcheck || settings::visuals::teamcheck;
 	bool played_this_tick = false;
 	for (const auto& target : players)
 	{
@@ -82,6 +85,7 @@ static void handle_hitsound_health_detection()
 
 		std::uint64_t entity_addr = target.instance.address;
 		float current_health = target.health;
+		const bool is_teammate = any_teamcheck && cache::is_same_team(target, local_snapshot);
 
 		auto it = previous_healths.find(entity_addr);
 		if (it == previous_healths.end())
@@ -91,7 +95,7 @@ static void handle_hitsound_health_detection()
 		}
 
 		float previous_health = it->second;
-		if (!played_this_tick && current_health < previous_health && (previous_health - current_health) > 0.1f)
+		if (!is_teammate && !played_this_tick && current_health < previous_health && (previous_health - current_health) > 0.1f)
 		{
 			play_hitsound();
 			played_this_tick = true; // one sound per tick max

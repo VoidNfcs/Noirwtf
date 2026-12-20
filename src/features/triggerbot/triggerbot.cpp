@@ -391,7 +391,7 @@ static void triggerbot_tick(
 		if (!entity.instance.address) continue;
 		if (entity.instance.address == local_snapshot.instance.address) continue;
 
-		if (use_teamcheck && entity.team != 0 && entity.team == local_snapshot.team)
+		if (use_teamcheck && cache::is_same_team(entity, local_snapshot))
 			continue;
 
 		if (settings::rage::is_whitelisted(entity.name))

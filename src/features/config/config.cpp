@@ -367,6 +367,7 @@ namespace config
 		write_bool(ss, "enable_enemies", settings::visuals::enable_enemies);
 		write_bool(ss, "enable_client", settings::visuals::enable_client);
 		write_bool(ss, "use_team_color", settings::visuals::use_team_color);
+		write_bool(ss, "teamcheck", settings::visuals::teamcheck);
 		write_bool(ss, "mm2_esp", settings::visuals::mm2_esp);
 		write_bool(ss, "box", settings::visuals::box);
 		write_int(ss, "box_type", settings::visuals::box_type);
@@ -589,6 +590,7 @@ namespace config
 		settings::visuals::enable_enemies = false;
 		settings::visuals::enable_client = false;
 		settings::visuals::use_team_color = false;
+		settings::visuals::teamcheck = false;
 		settings::visuals::mm2_esp = false;
 		settings::visuals::box = false;
 		settings::visuals::box_type = 0;
@@ -877,6 +879,7 @@ namespace config
 			settings::visuals::enable_enemies = read_bool(visuals_section, "enable_enemies", settings::visuals::enable_enemies);
 			settings::visuals::enable_client = read_bool(visuals_section, "enable_client", settings::visuals::enable_client);
 			settings::visuals::use_team_color = read_bool(visuals_section, "use_team_color", settings::visuals::use_team_color);
+			settings::visuals::teamcheck = read_bool(visuals_section, "teamcheck", settings::visuals::teamcheck);
 			settings::visuals::mm2_esp = read_bool(visuals_section, "mm2_esp", settings::visuals::mm2_esp);
 			settings::visuals::box = read_bool(visuals_section, "box", settings::visuals::box);
 			settings::visuals::box_type = read_int(visuals_section, "box_type", settings::visuals::box_type);

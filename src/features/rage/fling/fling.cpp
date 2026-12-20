@@ -66,8 +66,7 @@ namespace rage
                     continue;
                 // team check
                 if (settings::visuals::teamcheck &&
-                    e.team != 0 &&
-                    e.team == cache::cached_local_player.team)
+                    cache::is_same_team(e, cache::cached_local_player))
                     continue;
 
                 auto it = e.parts.find("HumanoidRootPart");
