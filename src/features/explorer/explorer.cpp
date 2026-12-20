@@ -37,62 +37,92 @@ void explorer::run()
 {
 	if (game::datamodel.address)
 	{
-		explorer::explorer->cache();
+		explorer::explorer->request_refresh();
+	}
+}
+
+void explorer::explorer_t::request_refresh()
+{
+	if (!is_refreshing.exchange(true))
+	{
+		std::thread([this]()
+			{
+				cache();
+			}).detach();
 	}
 }
 
 void explorer::explorer_t::cache()
 {
-	node_t* old_root = root;
-	node_t* old_selected = selected_node;
-
-	selected_node = nullptr;
-	root = nullptr;
-
-	if (old_root)
-	{
-		free_tree(old_root);
-		delete old_root;
-	}
-
-	if (!game::datamodel.address)
+	const std::uint64_t datamodel_address = game::datamodel.address;
+	if (!datamodel_address)
 	{
 		is_refreshing = false;
 		return;
 	}
 
-	root = new node_t{};
-	root->parent = nullptr;
-	root->self = game::datamodel;
-	root->name = root->self.get_name();
-	root->class_name = root->self.get_class_name();
-
-	auto build_tree = [&](node_t* parent, rbx::instance_t& instance, auto& self_ref) -> void
-		{
-			if (!parent)
-			{
-				return;
-			}
-
-			node_t* child_node = new node_t{};
-			child_node->parent = parent;
-			child_node->self = instance;
-			child_node->name = instance.get_name();
-			child_node->class_name = instance.get_class_name();
-
-			parent->children.push_back(child_node);
-
-			auto children = instance.get_children();
-			for (auto& child_instance : children)
-			{
-				self_ref(child_node, child_instance, self_ref);
-			}
-		};
-
-	auto children = game::datamodel.get_children();
-	for (auto& instance : children)
+	node_t* new_root = nullptr;
+	try
 	{
-		build_tree(root, instance, build_tree);
+		rbx::instance_t datamodel{ datamodel_address };
+
+		new_root = new node_t{};
+		new_root->parent = nullptr;
+		new_root->self = datamodel;
+		new_root->name = new_root->self.get_name();
+		new_root->class_name = new_root->self.get_class_name();
+
+		auto build_tree = [&](node_t* parent, rbx::instance_t& instance, auto& self_ref) -> void
+			{
+				if (!parent)
+				{
+					return;
+				}
+
+				node_t* child_node = new node_t{};
+				child_node->parent = parent;
+				child_node->self = instance;
+				child_node->name = instance.get_name();
+				child_node->class_name = instance.get_class_name();
+
+				parent->children.push_back(child_node);
+
+				auto children = instance.get_children();
+				for (auto& child_instance : children)
+				{
+					self_ref(child_node, child_instance, self_ref);
+				}
+			};
+
+		auto children = datamodel.get_children();
+		for (auto& instance : children)
+		{
+			build_tree(new_root, instance, build_tree);
+		}
+	}
+	catch (...)
+	{
+		if (new_root)
+		{
+			free_tree(new_root);
+			delete new_root;
+		}
+		is_refreshing = false;
+		return;
+	}
+
+	{
+		std::lock_guard<std::mutex> lock(tree_mutex);
+		node_t* old_root = root;
+		root = new_root;
+		selected_node = nullptr;
+		cached_datamodel = datamodel_address;
+
+		if (old_root)
+		{
+			free_tree(old_root);
+			delete old_root;
+		}
 	}
 
 	is_refreshing = false;
@@ -215,13 +245,7 @@ void explorer::explorer_t::render_settings()
 
 	if (ImGui::Button("Refresh Explorer"))
 	{
-		if (!is_refreshing.exchange(true))
-		{
-			std::thread([&]()
-				{
-					explorer::explorer->cache();
-				}).detach();
-		}
+		request_refresh();
 	}
 
 	if (refreshing)

@@ -3,6 +3,8 @@
 #include <string>
 #include <unordered_map>
 #include <atomic>
+#include <mutex>
+#include <cstdint>
 #include <d3d11.h>
 #include <sdk/sdk.h>
 #include "../../../ext/imgui/imgui.h"
@@ -41,6 +43,7 @@ namespace explorer
 	class explorer_t final
 	{
 	public:
+		void request_refresh();
 		void cache();
 		void free_tree(explorer::node_t* node);
 		void render_node(explorer::node_t* node);
@@ -61,6 +64,8 @@ namespace explorer
 		node_t* selected_node = nullptr;
 		std::unordered_map<std::string, icon_texture_t> icon_cache;
 		std::atomic<bool> is_refreshing = false;
+		std::mutex tree_mutex;
+		std::uint64_t cached_datamodel = 0;
 		bool textures_loaded = false;
 	};
 

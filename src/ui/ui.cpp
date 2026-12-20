@@ -3177,6 +3177,17 @@ namespace ui {
                 ImGui::SameLine();
                 explorer::explorer->render_settings();   // Refresh button
 
+                // Load the tree on first open and when the DataModel changes.
+                bool need_refresh = false;
+                {
+                    std::lock_guard<std::mutex> lock(explorer::explorer->tree_mutex);
+                    need_refresh = (explorer::explorer->root == nullptr) ||
+                        (game::datamodel.address != 0 &&
+                            explorer::explorer->cached_datamodel != game::datamodel.address);
+                }
+                if (game::datamodel.address != 0 && need_refresh)
+                    explorer::explorer->request_refresh();
+
                 ImGui::Separator();
 
                 float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
@@ -3184,26 +3195,29 @@ namespace ui {
 
                 // left pane: tree
                 ImGui::BeginChild("##dex_tree", { half, avail_h }, ImGuiChildFlags_Border);
-                if (explorer::explorer->root)
-                    explorer::explorer->render_node(explorer::explorer->root);
-                else
-                    ImGui::TextDisabled("No data available");
+                {
+                    std::lock_guard<std::mutex> lock(explorer::explorer->tree_mutex);
+                    if (explorer::explorer->root)
+                        explorer::explorer->render_node(explorer::explorer->root);
+                    else if (explorer::explorer->is_refreshing.load())
+                        ImGui::TextDisabled("Loading...");
+                    else
+                        ImGui::TextDisabled("No data available");
+                }
                 ImGui::EndChild();
 
                 ImGui::SameLine();
 
                 // right pane: properties
                 ImGui::BeginChild("##dex_props", { half, avail_h }, ImGuiChildFlags_Border);
-                if (explorer::explorer->selected_node) {
-                    explorer::explorer->render_path();
-                    explorer::explorer->render_address();
-                    ImGui::Separator();
-                    explorer::explorer->render_properties();
-                    ImGui::Separator();
-                    explorer::explorer->render_part_properties();
-                }
-                else {
-                    ImGui::TextDisabled("Select a node");
+                {
+                    std::lock_guard<std::mutex> lock(explorer::explorer->tree_mutex);
+                    if (explorer::explorer->selected_node) {
+                        explorer::explorer->render_properties();
+                    }
+                    else {
+                        ImGui::TextDisabled("Select a node");
+                    }
                 }
                 ImGui::EndChild();
             }
