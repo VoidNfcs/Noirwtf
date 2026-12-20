@@ -989,7 +989,7 @@ static bool is_player_knocked(const cache::entity_t& player)
 	if (player.instance.address == 0)
 		return false;
 
-	rbx::model_instance_t model_instance = rbx::player_t(player.instance.address).get_model_instance();
+	rbx::model_instance_t model_instance = player.get_character_model();
 
 	if (model_instance.address == 0)
 		return false;
@@ -2170,7 +2170,7 @@ void esp::run()
 			float avatar_spacing = 5.0f;
 
 			bool want_avatar = is_local_player ? settings::visuals::client_avatar : settings::visuals::avatar;
-			if (want_avatar && g_avatar_manager && entity.instance.address != 0)
+			if (want_avatar && g_avatar_manager && entity.instance.address != 0 && !entity.is_npc)
 			{
 				std::uint64_t user_id = 0;
 				try
@@ -2400,10 +2400,13 @@ void esp::run()
 		if (want_tool)
 		{
 			std::string tool_name;
-			if (entity.instance.address != 0)
+			if (entity.is_npc)
 			{
-				rbx::player_t player(entity.instance.address);
-				rbx::model_instance_t model = player.get_model_instance();
+				tool_name = entity.tool_name;
+			}
+			else if (entity.instance.address != 0)
+			{
+				rbx::model_instance_t model = entity.get_character_model();
 				if (model.address != 0)
 				{
 					rbx::instance_t tool_instance = model.find_first_child_by_class("Tool");

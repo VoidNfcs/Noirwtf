@@ -22,7 +22,7 @@ static bool is_player_knocked(const cache::entity_t& player)
 	if (player.instance.address == 0)
 		return false;
 
-	rbx::model_instance_t model_instance = rbx::player_t(player.instance.address).get_model_instance();
+	rbx::model_instance_t model_instance = player.get_character_model();
 	if (model_instance.address == 0)
 		return false;
 

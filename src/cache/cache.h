@@ -22,8 +22,19 @@ namespace cache
 	struct entity_t final
 	{
 		rbx::instance_t instance;
+		bool is_npc{ false };
 		std::string name;
 		std::string display_name;
+
+		// Resolve the character model. Player entities store the Player instance,
+		// while NPC entities and PF custom-cache entries store the model directly.
+		rbx::model_instance_t get_character_model() const
+		{
+			if (is_npc)
+				return rbx::model_instance_t{ instance.address };
+			rbx::player_t player{ instance.address };
+			return player.get_model_instance();
+		}
 
 		std::uint8_t rig_type;
 

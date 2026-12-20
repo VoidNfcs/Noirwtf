@@ -1,8 +1,10 @@
 #include "cache.h"
 #include <thread>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cfloat>
+#include <unordered_set>
 #include <game/game.h>
 #include <memory/memory.h>
 #include <Offsets/Offsets.hpp>
@@ -82,6 +84,176 @@ static bool brickcolor_to_rgb(int id, float out[3])
 	}
 }
 
+namespace
+{
+	bool is_npc_container_name(const std::string& name)
+	{
+		std::string lower;
+		lower.reserve(name.size());
+		for (unsigned char c : name)
+			lower.push_back(static_cast<char>(std::tolower(c)));
+
+		static const char* const keywords[] = {
+			"bot", "npc", "rig", "enemy", "enemies", "mob", "dummy", "dummies",
+			"unit", "char", "entity", "entities", "zombie", "soldier", "guard",
+			"monster", "creature", "fighter", "combatant"
+		};
+		for (const char* keyword : keywords)
+		{
+			if (lower.find(keyword) != std::string::npos)
+				return true;
+		}
+		return false;
+	}
+
+	void try_add_workspace_npc(
+		const rbx::instance_t& model,
+		const std::unordered_set<std::uint64_t>& player_models,
+		std::unordered_set<std::uint64_t>& seen,
+		std::vector<cache::entity_t>& out)
+	{
+		if (!model.address || player_models.count(model.address) || seen.count(model.address))
+			return;
+
+		try
+		{
+			if (model.get_class_name() != "Model")
+				return;
+
+			rbx::instance_t humanoid{};
+			std::unordered_map<std::string, rbx::part_t> parts;
+			std::string tool_name;
+
+			std::vector<rbx::instance_t> children = model.get_children();
+			for (rbx::instance_t& child : children)
+			{
+				const std::string child_class = child.get_class_name();
+				if (child_class == "Humanoid")
+				{
+					humanoid = child;
+				}
+				else if (child_class.find("Part") != std::string::npos)
+				{
+					std::string child_name = child.get_name();
+					if (!child_name.empty())
+						parts[child_name] = rbx::part_t(child.address);
+				}
+				else if (child_class == "Tool")
+				{
+					tool_name = child.get_name();
+				}
+			}
+
+			if (humanoid.address == 0 || parts.empty())
+				return;
+			if (parts.find("HumanoidRootPart") == parts.end() &&
+				parts.find("Head") == parts.end() &&
+				parts.find("Torso") == parts.end())
+				return;
+
+			cache::entity_t entity{};
+			entity.instance = { model.address };
+			entity.is_npc = true;
+			entity.name = model.get_name();
+			if (entity.name.empty() || entity.name == "unknown")
+				return;
+			entity.display_name = entity.name;
+			entity.humanoid = { humanoid.address };
+			entity.rig_type = entity.humanoid.get_rig_type();
+			entity.health = memory->read<float>(humanoid.address + Offsets::Humanoid::Health);
+			entity.max_health = memory->read<float>(humanoid.address + Offsets::Humanoid::MaxHealth);
+			entity.parts = std::move(parts);
+			entity.tool_name = std::move(tool_name);
+
+			seen.insert(model.address);
+			out.push_back(std::move(entity));
+		}
+		catch (...)
+		{
+		}
+	}
+
+	void scan_workspace_npcs(
+		rbx::instance_t workspace,
+		const std::unordered_set<std::uint64_t>& player_models,
+		std::vector<cache::entity_t>& out)
+	{
+		if (workspace.address == 0)
+			return;
+
+		static std::uint64_t last_datamodel = 0;
+		static std::vector<std::uint64_t> npc_models;
+		static unsigned frame = 0;
+
+		const std::uint64_t datamodel = game::datamodel.address;
+		if (datamodel != last_datamodel)
+		{
+			last_datamodel = datamodel;
+			npc_models.clear();
+			frame = 0;
+		}
+		++frame;
+
+		// Full discovery every ~500ms (cache loop ticks at 100ms). Known NPC model
+		// addresses are refreshed every tick so positions/health stay live without
+		// walking every map model in Workspace on each update.
+		if (frame == 1 || (frame % 5) == 0)
+		{
+			std::vector<std::uint64_t> discovered;
+			std::unordered_set<std::uint64_t> seen;
+			seen.reserve(player_models.size() + 64);
+			std::vector<cache::entity_t> scratch;
+
+			auto discover_model = [&](const rbx::instance_t& model)
+			{
+				if (!model.address || player_models.count(model.address) || seen.count(model.address))
+					return;
+				scratch.clear();
+				try_add_workspace_npc(model, player_models, seen, scratch);
+				if (!scratch.empty())
+					discovered.push_back(scratch.front().instance.address);
+			};
+
+			// NPC/bot rigs either sit directly under Workspace or inside a container
+			// folder such as Workspace.BotRigs / Workspace.NPCs.
+			std::vector<rbx::instance_t> children = workspace.get_children();
+			for (rbx::instance_t& child : children)
+			{
+				try
+				{
+					const std::string cls = child.get_class_name();
+					if (cls == "Model")
+					{
+						discover_model(child);
+					}
+					else if (cls == "Folder" && is_npc_container_name(child.get_name()))
+					{
+						std::vector<rbx::instance_t> folder_children = child.get_children();
+						for (rbx::instance_t& sub : folder_children)
+						{
+							if (sub.get_class_name() == "Model")
+								discover_model(sub);
+						}
+					}
+				}
+				catch (...)
+				{
+				}
+			}
+			npc_models = std::move(discovered);
+		}
+
+		std::unordered_set<std::uint64_t> seen;
+		seen.reserve(npc_models.size());
+		for (std::uint64_t address : npc_models)
+		{
+			if (!address || player_models.count(address))
+				continue;
+			try_add_workspace_npc(rbx::instance_t{ address }, player_models, seen, out);
+		}
+	}
+}
+
 void cache::run()
 {
 	while (true)
@@ -156,6 +328,7 @@ void cache::run()
 					{
 						cache::entity_t entity{};
 						entity.instance = { model.address };
+						entity.is_npc = true;
 						entity.health = 100.f;
 						entity.max_health = 100.f;
 
@@ -277,6 +450,8 @@ void cache::run()
 
 			rbx::player_t local_player_obj{ memory->read<std::uint64_t>(game::players.address + Offsets::Player::LocalPlayer) };
 
+			std::unordered_set<std::uint64_t> player_model_addresses;
+
 			for (rbx::player_t& player : players)
 			{
 				cache::entity_t entity{};
@@ -297,6 +472,8 @@ void cache::run()
 				}
 
 				rbx::model_instance_t model_instance = player.get_model_instance();
+				if (model_instance.address != 0)
+					player_model_addresses.insert(model_instance.address);
 
 				// Fallback: if no native Team pointer, use character model's parent address
 				// as team identifier. In team-based games (e.g. Rivals) characters of the
@@ -451,6 +628,11 @@ void cache::run()
 					}
 				}
 			}
+
+			// Add humanoid NPC/bot rigs under Workspace that are not backed by a
+			// Player instance (e.g. Workspace.BotRigs). Done after the player team
+			// sanity check so neutral NPCs cannot affect player team detection.
+			scan_workspace_npcs(workspace.address != 0 ? workspace : game::workspace, player_model_addresses, temp_cache);
 		}
 
 		{

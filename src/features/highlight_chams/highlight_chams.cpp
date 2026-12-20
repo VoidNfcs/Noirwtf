@@ -82,13 +82,12 @@ namespace highlight_chams
         }
 
         // get character model address from a Noir cache entity
-        // entity.instance is the Player instance — walk Player::ModelInstance
+        // player entities walk Player::ModelInstance; NPC/model-based entities use the model directly
         std::uint64_t get_character_address(const cache::entity_t& e)
         {
             if (!e.instance.address || !memory)
                 return 0;
-            std::uint64_t model = memory->read<std::uint64_t>(
-                e.instance.address + Offsets::Player::ModelInstance);
+            std::uint64_t model = e.get_character_model().address;
             return addr_ok(model) ? model : 0;
         }
 
