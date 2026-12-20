@@ -30,6 +30,13 @@ static int  s_cam_orig_type = -1;
 
 static float get_world_distance_to_entity(const cache::entity_t& entity, cache::entity_t& local_player);
 
+static bool is_teammate(const cache::entity_t& entity, const cache::entity_t& local_player)
+{
+	return settings::aimbot::teamcheck &&
+		entity.team != 0 &&
+		entity.team == local_player.team;
+}
+
 static bool is_player_knocked(const cache::entity_t& player)
 {
 	if (player.instance.address == 0)
@@ -1211,7 +1218,7 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 			continue;
 		}
 
-		if (settings::aimbot::teamcheck && entity.team != 0 && entity.team == local_player_snapshot.team)
+		if (is_teammate(entity, local_player_snapshot))
 		{
 			continue;
 		}
@@ -1436,7 +1443,8 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 		{
 			if (entity.instance.address == aimbot::last_target.instance.address)
 			{
-				if (!(settings::aimbot::anti_katana && entity_holds_katana(entity)) &&
+				if (!is_teammate(entity, local_player_snapshot) &&
+					!(settings::aimbot::anti_katana && entity_holds_katana(entity)) &&
 					get_target_point_for_entity(entity, view, dims, settings::aimbot::fov, last_distance, last_screen, settings::aimbot::mode == 2))
 				{
 					last_still_valid = true;
@@ -1485,7 +1493,7 @@ static bool is_target_valid(const cache::entity_t& entity)
 		return false;
 	}
 
-	if (settings::aimbot::teamcheck && entity.team != 0 && entity.team == cache::cached_local_player.team)
+	if (is_teammate(entity, cache::cached_local_player))
 	{
 		return false;
 	}
@@ -1697,7 +1705,9 @@ void aimbot::run()
 				}
 				else
 				{
-					aimbot::sticky_target = refreshed_target;
+					// Drop invalid sticky targets (e.g. a teammate after Team Check
+					// is enabled or teams change) so a valid target can be acquired.
+					aimbot::sticky_target = cache::entity_t{};
 					aimbot::player = cache::entity_t{};
 					Sleep(1);
 					continue;

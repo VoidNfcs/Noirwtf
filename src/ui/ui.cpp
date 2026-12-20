@@ -1476,6 +1476,7 @@ static void TabAimbot() {
         SliderF("ab.apy", "Air Pred Y", settings::aimbot::air_prediction_y, 1.f, 30.f);
     }
     Sep();
+    Checkbox("ab.tc", "Team Check", settings::aimbot::teamcheck);
     Checkbox("ab.kc", "Knock Check", settings::aimbot::knock_check);
     Checkbox("ab.ak", "Anti Katana", settings::aimbot::anti_katana);
     Checkbox("ab.hc", "Health Check", settings::aimbot::health_check_enabled);
