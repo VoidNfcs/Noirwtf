@@ -1,7 +1,6 @@
 # Visual Studio user state / build output
 /.vs/
 /build/
-/dist/
 /x64/
 *.obj
 *.pdb
