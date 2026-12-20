@@ -3,7 +3,7 @@
 import { useStore } from './StoreProvider';
 
 /** Header navigation. Client component because the buttons open dialogs. */
-export default function StoreHeader({ storeName, tagline }) {
+export default function StoreHeader({ storeName, tagline, trialEnabled = true }) {
   const { openDownload, claimTrial, openAdmin } = useStore();
 
   return (
@@ -38,9 +38,11 @@ export default function StoreHeader({ storeName, tagline }) {
           <a href="#harga" className="nav-link hide-sm">
             Harga
           </a>
-          <button type="button" className="nav-link hide-sm" onClick={claimTrial}>
-            Trial
-          </button>
+          {trialEnabled && (
+            <button type="button" className="nav-link hide-sm" onClick={claimTrial}>
+              Trial
+            </button>
+          )}
           <button type="button" className="nav-link" onClick={openDownload}>
             Download
           </button>

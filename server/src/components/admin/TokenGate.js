@@ -1,22 +1,39 @@
 'use client';
 
-import { useState } from 'react';
-import { apiFetch, setToken, storedToken } from '@/lib/admin-client';
+import { useEffect, useState } from 'react';
+import { ApiError, apiFetch, setToken, storedToken } from '@/lib/admin-client';
+
+// The sample-token helper only exists on local/dev servers. Next.js inlines
+// NODE_ENV at build time, so the production bundle never renders the button.
+const DEMO_ENABLED = process.env.NODE_ENV !== 'production';
+const DEMO_UNAVAILABLE = 'Sample token tidak tersedia di server ini.';
 
 /**
  * Admin token card. Verifies the token with a real GET /admin/stats call
  * (bearer), stores it for the tab, and reports `onConnected`.
  */
 export default function TokenGate({ status, statusKind, loggedIn, onConnected, onCleared, onStatus }) {
-  const [token, setInput] = useState(() => storedToken());
+  // Start empty so SSR and hydration markup match; the stored token is loaded
+  // right after mount (sessionStorage is unavailable on the server).
+  const [token, setInput] = useState('');
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
 
-  async function connect() {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const stored = storedToken();
+      if (stored) setInput((current) => current || stored);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  async function connect(e) {
+    e?.preventDefault();
+    if (busy) return;
     const value = token.trim();
     if (!value) {
-      onStatus('Error: ADMIN_TOKEN tidak boleh kosong.', 'err');
+      onStatus('Token admin wajib diisi.', 'err');
       return;
     }
 
@@ -25,13 +42,21 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
       const probe = await apiFetch('/stats?recent=1', { token: value });
       setToken(value);
       const stats = probe.data || {};
-      onConnected(stats.keys?.total ?? 0);
+      const ok = await onConnected(stats);
+      if (ok === false) return;
       onStatus(
-        `Authenticated with Bearer token · ${stats.keys?.active ?? 0} key aktif · ${stats.orders_today?.paid ?? 0} order terbayar hari ini`,
+        `Terautentikasi · ${stats.keys?.active ?? 0} key aktif · ${stats.orders_today?.paid ?? 0} order terbayar hari ini`,
         'ok',
       );
     } catch (err) {
-      setToken('');
+      if (err instanceof ApiError && err.auth) {
+        setToken('');
+        if (loggedIn) {
+          onCleared();
+          onStatus(err.message, 'err');
+          return;
+        }
+      }
       onStatus(err.message, 'err');
     } finally {
       setBusy(false);
@@ -42,23 +67,24 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
     setDemoBusy(true);
     try {
       // The sample is the real token only in local/dev servers that ship one.
-      const res = await fetch('/api/v1/admin/demo-token');
+      const res = await fetch('/api/v1/admin/demo-token', { cache: 'no-store' });
       if (!res.ok) {
-        onStatus('Sample token tidak tersedia di server ini — paste ADMIN_TOKEN dari server/.env', 'err');
+        onStatus(DEMO_UNAVAILABLE, 'err');
         return;
       }
       const body = await res.json();
       setInput(body.data?.token || '');
       setVisible(true);
-      onStatus('Sample ADMIN_TOKEN diisi — klik Connect', 'ok');
+      onStatus('Sample token diisi — klik Connect', 'ok');
     } catch {
-      onStatus('Sample token tidak tersedia di server ini — paste ADMIN_TOKEN dari server/.env', 'err');
+      onStatus(DEMO_UNAVAILABLE, 'err');
     } finally {
       setDemoBusy(false);
     }
   }
 
   function clear() {
+    if (busy) return;
     setToken('');
     setInput('');
     setVisible(false);
@@ -67,6 +93,7 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
 
   const tone =
     statusKind === 'ok' ? 'emerald' : statusKind === 'err' ? 'rose' : loggedIn ? 'emerald' : 'zinc';
+  const canClear = !busy && (Boolean(token.trim()) || loggedIn);
 
   return (
     <section className="surface-card auth-card" aria-label="Admin token">
@@ -79,27 +106,30 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
           <span>Admin token</span>
         </label>
 
-        <button type="button" className="demo-token" onClick={fillSample} disabled={demoBusy}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-          <span>{demoBusy ? 'Memeriksa…' : 'Paste Sample Token'}</span>
-        </button>
+        {DEMO_ENABLED && (
+          <button type="button" className="demo-token" onClick={fillSample} disabled={demoBusy}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+            <span>{demoBusy ? 'Memeriksa…' : 'Paste Sample Token'}</span>
+          </button>
+        )}
       </div>
 
-      <div className="auth-row">
+      <form className="auth-row" onSubmit={connect}>
         <div className="auth-input-wrap">
           <input
             id="token"
             type={visible ? 'text' : 'password'}
             autoComplete="off"
-            placeholder="paste ADMIN_TOKEN from server/.env"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={512}
+            placeholder="Masukkan token admin"
             className="admin-input mono auth-input"
             value={token}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') connect();
-            }}
           />
           <button
             type="button"
@@ -107,8 +137,9 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
             onClick={() => setVisible((v) => !v)}
             title="Show / Hide Token"
             aria-label={visible ? 'Sembunyikan token' : 'Tampilkan token'}
+            aria-pressed={visible}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               {visible ? (
                 <>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 3l18 18" />
@@ -133,10 +164,10 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
         </div>
 
         <div className="auth-actions">
-          <button type="button" className="btn-accent auth-connect" onClick={connect} disabled={busy}>
+          <button type="submit" className="btn-accent auth-connect" disabled={busy}>
             {busy ? 'Connecting…' : loggedIn ? 'Reconnect' : 'Connect'}
           </button>
-          <button type="button" className="btn-ghost" onClick={clear}>
+          <button type="button" className="btn-ghost" onClick={clear} disabled={!canClear}>
             Clear
           </button>
           {loggedIn && (
@@ -146,9 +177,9 @@ export default function TokenGate({ status, statusKind, loggedIn, onConnected, o
             </span>
           )}
         </div>
-      </div>
+      </form>
 
-      <div className={`auth-status tone-${tone}`} role="status">
+      <div className={`auth-status tone-${tone}`} role="status" aria-live="polite">
         <span className={`auth-status-dot tone-${tone}`} />
         <span>{status}</span>
       </div>

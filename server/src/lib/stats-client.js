@@ -1,9 +1,8 @@
 'use client';
 
 /**
- * Client-side helpers for the admin dashboard. Everything here works on the
- * rows already loaded from /api/v1/admin/*, so the KPI strip reflects the same
- * source of truth as the tables (no second endpoint, no mock numbers).
+ * Client-side helpers for the admin dashboard tables. The KPI cards use the
+ * server-side /admin/stats aggregates instead.
  */
 
 /** ISO timestamp → "27 hari 14j" / "42 menit" / "Habis 2j lalu". */
@@ -38,36 +37,24 @@ export function keyState(k, now) {
   return 'ACTIVE';
 }
 
+const PLAN_CODE_LABELS = {
+  '1d': '1 hari',
+  '7d': '1 minggu',
+  '30d': '1 bulan',
+};
+
+function trialDurationLabel(k) {
+  const start = Date.parse(k.created_at);
+  const end = Date.parse(k.expires_at);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 'Trial';
+  const hours = (end - start) / 3_600_000;
+  if (hours >= 1) return `Trial (${Number(hours.toFixed(2))} jam)`;
+  return `Trial (${Math.max(1, Math.round(hours * 60))} menit)`;
+}
+
 /** Label for the "Plan / Duration" column, from the key's plan snapshot. */
 export function planText(k) {
-  if (k.source === 'trial' || k.plan_code === 'trial') return 'Trial (1 jam)';
-  if (k.plan_code) return k.plan_code;
+  if (k.source === 'trial' || k.plan_code === 'trial') return trialDurationLabel(k);
+  if (k.plan_code) return PLAN_CODE_LABELS[k.plan_code] || k.plan_code;
   return k.expires_at ? 'custom' : 'lifetime';
-}
-
-/** Aggregates the keys visible on the current page. */
-export function summarizeKeys(rows, now) {
-  const out = { total: rows.length, active: 0, trial: 0, expired: 0, revoked: 0, bound: 0 };
-  for (const k of rows) {
-    const state = keyState(k, now);
-    if (state === 'ACTIVE') out.active++;
-    else if (state === 'TRIAL') out.trial++;
-    else if (state === 'EXPIRED') out.expired++;
-    else out.revoked++;
-    if (k.hwid) out.bound++;
-  }
-  return out;
-}
-
-/** Aggregates the order rows visible on the current page. */
-export function summarizeOrders(orders) {
-  const out = { total: orders.length, paid: 0, pending: 0, expired: 0, revenue: 0 };
-  for (const o of orders) {
-    if (o.status === 'paid') {
-      out.paid++;
-      out.revenue += Number(o.amount_idr) || 0;
-    } else if (o.status === 'pending') out.pending++;
-    else if (o.status === 'expired') out.expired++;
-  }
-  return out;
 }

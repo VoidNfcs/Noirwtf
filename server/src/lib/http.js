@@ -7,8 +7,8 @@ export function json(body, status = 200, extraHeaders = {}) {
   return Response.json(body, { status, headers: extraHeaders });
 }
 
-export function fail(status, code, message) {
-  return json({ success: false, code, message }, status);
+export function fail(status, code, message, headers = {}) {
+  return json({ success: false, code, message }, status, headers);
 }
 
 /** CORS headers for the current request (empty object when disabled). */
@@ -27,9 +27,14 @@ export function corsHeaders(req) {
   return headers;
 }
 
-/** Standard OPTIONS reply, used by every route that supports CORS. */
+/** Standard OPTIONS reply, used by every public route that supports CORS. */
 export function preflight(req) {
   return new Response(null, { status: 204, headers: corsHeaders(req) });
+}
+
+/** OPTIONS reply for admin/private routes: no CORS headers at all. */
+export function preflightNoCors() {
+  return new Response(null, { status: 204 });
 }
 
 /**
@@ -50,20 +55,29 @@ export async function readJson(req) {
   }
 }
 
-/** Wraps a handler so unexpected errors still return JSON, never HTML. */
-export function withErrors(handler) {
+/**
+ * Wraps a handler so unexpected errors still return JSON, never HTML.
+ * Admin routes pass `{ cors: false }` so the public CORS policy never exposes
+ * /api/v1/admin/* to other origins.
+ */
+export function withErrors(handler, { cors = true } = {}) {
   return async (req, ctx) => {
     try {
       const res = await handler(req, ctx);
       // Merge CORS headers into every response when CORS is enabled.
-      const extra = corsHeaders(req);
+      const extra = cors ? corsHeaders(req) : {};
       if (!Object.keys(extra).length) return res;
       const headers = new Headers(res.headers);
       for (const [k, v] of Object.entries(extra)) headers.set(k, v);
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     } catch (err) {
       console.error('[error]', err);
-      return fail(500, 'internal_error', 'Internal server error');
+      return fail(
+        500,
+        'internal_error',
+        'Internal server error',
+        cors ? {} : { 'Cache-Control': 'no-store' },
+      );
     }
   };
 }

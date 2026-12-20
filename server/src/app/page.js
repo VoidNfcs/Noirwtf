@@ -84,8 +84,8 @@ const FEATURES = [
   },
 ];
 
-function buildFaqs(storeName) {
-  return [
+function buildFaqs(storeName, trialEnabled, hours) {
+  const faqs = [
     {
       q: `Apa itu ${storeName} mod menu?`,
       a: `${storeName} adalah mod menu Roblox untuk PC Windows dengan fitur visual (ESP, chams, lighting), combat (aimbot, silent aim, triggerbot), movement, serta utility seperti explorer, config, dan keybind.`,
@@ -94,10 +94,14 @@ function buildFaqs(storeName) {
       q: `Berapa harga lisensi ${storeName}?`,
       a: 'Harga mengikuti paket aktif di halaman toko, mulai dari paket harian, mingguan, hingga bulanan. Semua pembayaran dilakukan lewat QRIS dan serial key terbit otomatis setelah pembayaran terkonfirmasi.',
     },
-    {
+  ];
+  if (trialEnabled) {
+    faqs.push({
       q: 'Apakah ada trial gratis?',
-      a: 'Ada. Trial gratis bisa diklaim 1x per jaringan dengan durasi sesuai yang tertera di halaman toko, tanpa kartu dan tanpa registrasi.',
-    },
+      a: `Ada. Trial gratis bisa diklaim 1x per jaringan dengan durasi ${hours} jam, tanpa kartu dan tanpa registrasi.`,
+    });
+  }
+  faqs.push(
     {
       q: 'Bagaimana cara membeli dan membayar?',
       a: 'Pilih paket lalu klik Beli Sekarang. Halaman pembayaran akan menampilkan QRIS beserta nominal yang harus dibayar. Status pembayaran dicek otomatis dan key langsung muncul setelah terkonfirmasi.',
@@ -118,17 +122,21 @@ function buildFaqs(storeName) {
       q: 'Metode pembayaran apa yang didukung?',
       a: 'Pembayaran saat ini diproses melalui QRIS oleh payment gateway Premku. Kamu bisa membayar dari aplikasi bank atau e-wallet yang mendukung QRIS.',
     },
-  ];
+  );
+  return faqs;
 }
 
 export default async function Home() {
   await connection(); // async DB read: render per request, never prerender
   const plans = await listActivePlans();
   const hours = await trialHours();
+  const trialEnabled = hours > 0;
   const storeName = (await getSetting('store_name')) || 'noir';
   const tagline = (await getSetting('store_tagline')) || 'license store';
-  const faqs = buildFaqs(storeName);
-  const brandDescription = `${storeName} adalah mod menu Roblox PC dengan ESP, aimbot, movement, dan update otomatis. Bayar QRIS, key langsung terbit otomatis, tersedia trial gratis.`;
+  const faqs = buildFaqs(storeName, trialEnabled, hours);
+  const brandDescription = `${storeName} adalah mod menu Roblox PC dengan ESP, aimbot, movement, dan update otomatis. Bayar QRIS, key langsung terbit otomatis.${
+    trialEnabled ? ' Tersedia trial gratis.' : ''
+  }`;
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -197,7 +205,7 @@ export default async function Home() {
       </div>
 
       <StoreProvider trialHours={hours}>
-        <StoreHeader storeName={storeName} tagline={tagline} />
+        <StoreHeader storeName={storeName} tagline={tagline} trialEnabled={trialEnabled} />
 
         <main className="store-main">
           {/* Hero */}
@@ -258,34 +266,36 @@ export default async function Home() {
           </section>
 
           {/* Free trial */}
-          <section aria-label="Trial gratis">
-            <div className="trial-banner">
-              <span className="trial-glow" aria-hidden="true" />
-              <div className="trial-left">
-                <span className="feature-icon trial-icon">
-                  <svg
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                  >
-                    <circle cx="12" cy="12" r="10" />
-                    <polyline points="12 6 12 12 16 14" />
-                  </svg>
-                </span>
-                <div>
-                  <div className="trial-title-row">
-                    <h2>Coba gratis {hours} jam</h2>
-                    <span className="trial-badge">Free trial</span>
+          {trialEnabled && (
+            <section aria-label="Trial gratis">
+              <div className="trial-banner">
+                <span className="trial-glow" aria-hidden="true" />
+                <div className="trial-left">
+                  <span className="feature-icon trial-icon">
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <polyline points="12 6 12 12 16 14" />
+                    </svg>
+                  </span>
+                  <div>
+                    <div className="trial-title-row">
+                      <h2>Coba gratis {hours} jam</h2>
+                      <span className="trial-badge">Free trial</span>
+                    </div>
+                    <p className="trial-copy">1x per jaringan. Tanpa kartu, tanpa registrasi.</p>
                   </div>
-                  <p className="trial-copy">1x per jaringan. Tanpa kartu, tanpa registrasi.</p>
                 </div>
+                <TrialButton />
               </div>
-              <TrialButton />
-            </div>
-          </section>
+            </section>
+          )}
 
           {/* Pricing */}
           <section id="harga" className="pricing">
@@ -308,7 +318,8 @@ export default async function Home() {
               <div>
                 <h2 id="faq-title">Pertanyaan yang sering diajukan</h2>
                 <p className="section-sub">
-                  Info lisensi, pembayaran QRIS, trial gratis, dan download mod {storeName}.
+                  Info lisensi, pembayaran QRIS{trialEnabled ? ', trial gratis,' : ''} dan download
+                  mod {storeName}.
                 </p>
               </div>
             </div>
@@ -345,7 +356,7 @@ export default async function Home() {
               <a href="#faq">FAQ</a>
               <Link href="/download">Download</Link>
             </nav>
-            <span className="mono">Admin endpoints are protected</span>
+            <span className="mono">noir.wtf</span>
           </div>
         </footer>
       </StoreProvider>

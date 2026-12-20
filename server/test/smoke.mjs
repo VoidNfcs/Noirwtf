@@ -232,12 +232,21 @@ let premkuChild = null;
 let gatewayListening = false;
 
 async function cleanup() {
-  // Clean up test data from NeonDB.
+  // Clean up test data and restore the few settings/plans the tests mutate.
   try {
     const { query, pool } = await import('../src/lib/db.js');
     await query('DELETE FROM keys WHERE "key" LIKE $1', ['NOIR-%']);
     await query('DELETE FROM orders');
     await query('DELETE FROM trials');
+    await query(
+      `INSERT INTO settings (name, value) VALUES ('trial_hours', '1'), ('download_file', 'noir.zip')
+       ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value`,
+    );
+    await query(
+      `UPDATE plans SET price_idr = CASE code
+         WHEN '1d' THEN 5000 WHEN '7d' THEN 25000 WHEN '30d' THEN 75000
+         ELSE price_idr END`,
+    );
     await pool.end();
   } catch {
     // ignore cleanup errors
@@ -259,7 +268,13 @@ try {
   // ══ Phase 1: mock QRIS mode (PREMKU_API_KEY empty) ═════════════════════════
   mockChild = startNextServer(
     MOCK_PORT,
-    { PREMKU_API_KEY: '', PREMKU_API_BASE_URL: '' },
+    {
+      PREMKU_API_KEY: '',
+      PREMKU_API_BASE_URL: '',
+      CORS_ORIGIN: 'https://allowed.example',
+      ADMIN_AUTH_MAX_FAILURES: '3',
+      ADMIN_AUTH_WINDOW_MS: '60000',
+    },
     mockLog,
   );
 
@@ -271,7 +286,13 @@ try {
 
   // ── auth / admin guard ────────────────────────────────────────────────────
   let r = await request('GET', '/api/v1/admin/keys');
-  ok('admin without token → 401', r.status === 401 && r.json.code === 'unauthorized', r);
+  ok(
+    'admin without token → 401 + no-store',
+    r.status === 401 &&
+      r.json.code === 'unauthorized' &&
+      (r.headers.get('cache-control') || '').includes('no-store'),
+    { status: r.status, code: r.json.code, cc: r.headers.get('cache-control') },
+  );
 
   r = await request('GET', '/api/v1/admin/keys', { headers: { 'x-admin-token': 'wrong' } });
   ok('admin wrong token → 401', r.status === 401, r);
@@ -280,6 +301,76 @@ try {
     headers: { authorization: `Bearer ${TOKEN}` },
   });
   ok('admin bearer token accepted', r.status === 200 && r.json.success === true, r);
+
+  // Admin surface is private: never cached, never exposed through CORS.
+  r = await request('GET', '/api/v1/admin/keys', {
+    headers: { ...ADMIN, origin: 'https://allowed.example' },
+  });
+  ok(
+    'admin GET sends Cache-Control: no-store',
+    r.status === 200 && (r.headers.get('cache-control') || '').includes('no-store'),
+    r.headers.get('cache-control'),
+  );
+  ok(
+    'admin GET never sends CORS headers even for allowed origin',
+    r.headers.get('access-control-allow-origin') === null,
+    r.headers.get('access-control-allow-origin'),
+  );
+
+  r = await request('OPTIONS', '/api/v1/admin/keys', {
+    headers: { origin: 'https://allowed.example', 'access-control-request-method': 'POST' },
+  });
+  ok(
+    'admin OPTIONS → 204 without CORS headers',
+    r.status === 204 && r.headers.get('access-control-allow-origin') === null,
+    { status: r.status, acao: r.headers.get('access-control-allow-origin') },
+  );
+
+  r = await request('OPTIONS', '/api/v1/validate', {
+    headers: { origin: 'https://allowed.example', 'access-control-request-method': 'POST' },
+  });
+  ok(
+    'public OPTIONS keeps CORS for allowed origin',
+    r.status === 204 && r.headers.get('access-control-allow-origin') === 'https://allowed.example',
+    { status: r.status, acao: r.headers.get('access-control-allow-origin') },
+  );
+
+  r = await request('GET', '/api/v1/admin/demo-token');
+  ok(
+    'demo-token 404 in production (no-store)',
+    r.status === 404 &&
+      r.json.code === 'not_found' &&
+      (r.headers.get('cache-control') || '').includes('no-store'),
+    { status: r.status, body: r.json, cc: r.headers.get('cache-control') },
+  );
+
+  // Failed token attempts are throttled per IP (429 + Retry-After).
+  const wrongIpHeaders = { 'x-admin-token': 'wrong', 'x-forwarded-for': '198.51.100.77' };
+  const failedTries = [];
+  for (let i = 0; i < 3; i++) {
+    failedTries.push(await request('GET', '/api/v1/admin/keys', { headers: wrongIpHeaders }));
+  }
+  ok(
+    'admin failed attempts → 401 before limit',
+    failedTries.every((x) => x.status === 401 && x.json.code === 'unauthorized'),
+    failedTries.map((x) => x.status),
+  );
+  r = await request('GET', '/api/v1/admin/keys', { headers: wrongIpHeaders });
+  ok(
+    'admin failed attempts → 429 rate_limited',
+    r.status === 429 && r.json.code === 'rate_limited',
+    { status: r.status, body: r.json },
+  );
+  ok(
+    'admin 429 has Retry-After + no-store',
+    Number(r.headers.get('retry-after')) >= 1 &&
+      (r.headers.get('cache-control') || '').includes('no-store'),
+    { retry: r.headers.get('retry-after'), cc: r.headers.get('cache-control') },
+  );
+  r = await request('GET', '/api/v1/admin/keys', {
+    headers: { ...ADMIN, 'x-forwarded-for': '198.51.100.77' },
+  });
+  ok('rate-limited IP stays blocked even with a valid token', r.status === 429, r.status);
 
   // ── generate + list ───────────────────────────────────────────────────────
   r = await request('POST', '/api/v1/admin/keys', {
@@ -299,6 +390,36 @@ try {
 
   r = await request('POST', '/api/v1/admin/keys', { headers: ADMIN, body: { count: 0 } });
   ok('generate count=0 → 400', r.status === 400 && r.json.code === 'bad_count', r);
+
+  r = await request('POST', '/api/v1/admin/keys', { headers: ADMIN, body: { count: 2, duration_days: 0 } });
+  ok('generate invalid duration → 400', r.status === 400 && r.json.code === 'bad_duration', r);
+
+  r = await request('POST', '/api/v1/admin/keys', { headers: ADMIN, body: { count: 1.5 } });
+  ok('generate non-integer count → 400 bad_count', r.status === 400 && r.json.code === 'bad_count', r);
+
+  r = await request('POST', '/api/v1/admin/keys', {
+    headers: ADMIN,
+    body: { count: 1, duration_days: -1 },
+  });
+  ok('generate negative duration → 400 bad_duration', r.status === 400 && r.json.code === 'bad_duration', r);
+
+  r = await request('POST', '/api/v1/admin/keys', { headers: ADMIN, raw: '[]' });
+  ok(
+    'admin non-object JSON body → 400 invalid_body + no-store',
+    r.status === 400 &&
+      r.json.code === 'invalid_body' &&
+      (r.headers.get('cache-control') || '').includes('no-store'),
+    { status: r.status, body: r.json, cc: r.headers.get('cache-control') },
+  );
+
+  r = await request('POST', '/api/v1/admin/keys', { headers: ADMIN, raw: '{broken' });
+  ok(
+    'admin malformed JSON → 400 invalid_json + no-store',
+    r.status === 400 &&
+      r.json.code === 'invalid_json' &&
+      (r.headers.get('cache-control') || '').includes('no-store'),
+    { status: r.status, body: r.json, cc: r.headers.get('cache-control') },
+  );
 
   // ── validate ──────────────────────────────────────────────────────────────
   const hwidA = 'smoke-hwid-aaaa1111';
@@ -404,8 +525,39 @@ try {
   ok('admin page served', r.status === 200 && r.json._raw.includes('license admin'), r.status);
   ok(
     'admin page renders dashboard shell',
-    r.json._raw.includes('admin-root') && r.json._raw.includes('Admin token') && r.json._raw.includes('Paste Sample Token'),
+    r.json._raw.includes('admin-root') && r.json._raw.includes('Admin token'),
     r.status,
+  );
+  const forbiddenAdmin = [
+    'Paste Sample Token',
+    'Admin endpoints are protected',
+    'server/.env',
+    'ADMIN_TOKEN',
+    '/.env',
+  ];
+  const leakedAdmin = forbiddenAdmin.filter((s) => r.json._raw.includes(s));
+  ok('admin page has no forbidden/secret hints', leakedAdmin.length === 0, leakedAdmin);
+  ok(
+    'admin page security headers',
+    /no-store/.test(r.headers.get('cache-control') || '') &&
+      /noindex/.test(r.headers.get('x-robots-tag') || '') &&
+      r.headers.get('x-frame-options') === 'DENY' &&
+      r.headers.get('x-content-type-options') === 'nosniff' &&
+      r.headers.get('referrer-policy') === 'no-referrer',
+    {
+      cc: r.headers.get('cache-control'),
+      robots: r.headers.get('x-robots-tag'),
+      frame: r.headers.get('x-frame-options'),
+      nosniff: r.headers.get('x-content-type-options'),
+      referrer: r.headers.get('referrer-policy'),
+    },
+  );
+
+  r = await request('GET', '/api/v1/admin/demo-token');
+  ok(
+    'demo-token disabled in production → 404',
+    r.status === 404 && r.json.code === 'not_found' && /no-store/.test(r.headers.get('cache-control') || ''),
+    r,
   );
 
   // ── storefront: landing, trial per IP, checkout → mock pay, download ──────
@@ -426,6 +578,18 @@ try {
   r = await request('GET', '/api/v1/admin/plans', { headers: ADMIN });
   ok('plans seeded (3)', r.status === 200 && r.json.data.length >= 3, r);
   const plan = r.json.data.find((p) => p.code === '7d');
+
+  r = await request('PATCH', `/api/v1/admin/plans/${plan.id}`, { headers: ADMIN, body: { price_idr: -5 } });
+  ok('plan rejects negative price', r.status === 400 && r.json.code === 'bad_price', r);
+
+  r = await request('PATCH', `/api/v1/admin/plans/${plan.id}`, { headers: ADMIN, body: { name: '   ' } });
+  ok('plan rejects empty name', r.status === 400 && r.json.code === 'bad_name', r);
+
+  r = await request('PATCH', `/api/v1/admin/plans/${plan.id}`, { headers: ADMIN, body: { duration_days: 0 } });
+  ok('plan rejects zero duration', r.status === 400 && r.json.code === 'bad_duration', r);
+
+  r = await request('PATCH', `/api/v1/admin/plans/${plan.id}`, { headers: ADMIN, body: {} });
+  ok('plan empty patch → 400 nothing_to_update', r.status === 400 && r.json.code === 'nothing_to_update', r);
 
   r = await request('PATCH', `/api/v1/admin/plans/${plan.id}`, { headers: ADMIN, body: { price_idr: 12345 } });
   ok('plan price update', r.status === 200 && r.json.data.price_idr === 12345, r);
@@ -478,6 +642,37 @@ try {
   r = await request('GET', '/api/v1/admin/settings', { headers: ADMIN });
   ok('settings readable', r.status === 200 && r.json.data.trial_hours === '1', r);
 
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { trial_hours: 'abc' } });
+  ok(
+    'settings rejects invalid trial_hours',
+    r.status === 400 && r.json.code === 'invalid_settings' && Boolean(r.json.errors?.trial_hours),
+    r,
+  );
+
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { trial_hours: '0.05' } });
+  ok(
+    'settings rejects trial_hours below minimum',
+    r.status === 400 && r.json.code === 'invalid_settings' && Boolean(r.json.errors?.trial_hours),
+    r,
+  );
+
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { download_file: '../secret.txt' } });
+  ok(
+    'settings rejects traversal download_file',
+    r.status === 400 && r.json.code === 'invalid_settings' && Boolean(r.json.errors?.download_file),
+    r,
+  );
+
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { store_name: '   ' } });
+  ok(
+    'settings rejects blank store_name',
+    r.status === 400 && r.json.code === 'invalid_settings' && Boolean(r.json.errors?.store_name),
+    r,
+  );
+
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: {} });
+  ok('settings empty patch → 400 nothing_to_update', r.status === 400 && r.json.code === 'nothing_to_update', r);
+
   r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { trial_hours: '2' } });
   ok('settings update', r.status === 200 && r.json.data.trial_hours === '2', r);
 
@@ -511,7 +706,60 @@ try {
   ok('download invalid key not redirected', r.status === 404, r.status);
 
   r = await request('GET', '/download', { headers: { accept: 'text/html' } });
-  ok('download page served', r.status === 200 && r.json._raw.includes('Download mod'), r.status);
+  ok(
+    'download page served',
+    r.status === 200 && r.json._raw.includes('Download mod noir menu'),
+    r.status,
+  );
+
+  // ── trial disabled (trial_hours = 0) ──────────────────────────────────────
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { trial_hours: '0' } });
+  ok('settings can disable trial', r.status === 200 && r.json.data.trial_hours === '0', r);
+
+  r = await request('POST', '/api/trial', { headers: JSON_HEADERS });
+  ok('trial disabled → 403 trial_disabled', r.status === 403 && r.json.code === 'trial_disabled', r);
+
+  r = await request('GET', '/', { headers: { accept: 'text/html' } });
+  const landingOff = r.json._raw || '';
+  const trialPromoMarkers = [
+    'Coba gratis',
+    'Ambil trial',
+    'Tersedia trial gratis',
+    'Apakah ada trial gratis',
+    'Free trial',
+    'trial gratis,',
+  ];
+  const leakedTrial = trialPromoMarkers.filter((s) => landingOff.includes(s));
+  ok(
+    'landing hides trial promos when disabled',
+    r.status === 200 && leakedTrial.length === 0,
+    leakedTrial,
+  );
+  ok('landing promo still renders (price list)', landingOff.includes('Price list'), r.status);
+
+  r = await request('GET', '/download', { headers: { accept: 'text/html' } });
+  ok(
+    'download page hides trial mention when disabled',
+    r.status === 200 && !r.json._raw.includes('trial gratis'),
+    r.status,
+  );
+
+  r = await request('PATCH', '/api/v1/admin/settings', { headers: ADMIN, body: { trial_hours: '1' } });
+  ok('settings trial restored after disable test', r.status === 200 && r.json.data.trial_hours === '1', r);
+
+  r = await request('GET', '/', { headers: { accept: 'text/html' } });
+  ok(
+    'landing shows trial promo when enabled',
+    r.status === 200 && r.json._raw.includes('Coba gratis') && r.json._raw.includes('Ambil trial'),
+    r.status,
+  );
+
+  r = await request('GET', '/download', { headers: { accept: 'text/html' } });
+  ok(
+    'download page shows trial mention when enabled',
+    r.status === 200 && r.json._raw.includes('trial gratis'),
+    r.status,
+  );
 
   // ══ Phase 2: Premku deposit mode (fake gateway) ═══════════════════════════
   await new Promise((resolve) => fakeGateway.listen(0, '127.0.0.1', resolve));

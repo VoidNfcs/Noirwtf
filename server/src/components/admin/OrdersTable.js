@@ -9,10 +9,7 @@ function methodChip(order) {
     return {
       label: 'Premku · QRIS',
       className: 'method-chip premku',
-      note: [
-        order.premku_invoice,
-        order.payment_total ? rupiah(order.payment_total) : '',
-      ]
+      note: [order.premku_invoice, order.payment_total ? rupiah(order.payment_total) : '']
         .filter(Boolean)
         .join(' · '),
     };
@@ -20,12 +17,28 @@ function methodChip(order) {
   return { label: 'QRIS (mock)', className: 'method-chip', note: '' };
 }
 
-/** Orders table in the mockup style. Only pending orders can be canceled. */
-export default function OrdersTable({ orders, total, offset, limit, onCancel, onRefresh, onPrev, onNext }) {
+/** Orders table. On phones each row becomes a stacked card (CSS + data-label). */
+export default function OrdersTable({
+  orders,
+  total,
+  offset,
+  limit,
+  onCancel,
+  onRefresh,
+  onPrev,
+  onNext,
+  busyOrder = '',
+  loading = false,
+}) {
   return (
-    <div className="surface-card orders-panel">
+    <div
+      className={`surface-card orders-panel${loading ? ' is-refreshing' : ''}`}
+      aria-busy={loading || undefined}
+    >
+      {loading && orders.length > 0 && <div className="table-loading-bar" aria-hidden="true" />}
       <div className="table-scroll">
-        <table className="admin-table">
+        <table className="admin-table responsive-table">
+          <caption className="sr-only">Daftar order</caption>
           <thead>
             <tr>
               <th>Order ID</th>
@@ -38,8 +51,17 @@ export default function OrdersTable({ orders, total, offset, limit, onCancel, on
             </tr>
           </thead>
           <tbody>
-            {orders.length === 0 ? (
-              <tr>
+            {loading && orders.length === 0 ? (
+              <tr className="table-state-row">
+                <td colSpan={7}>
+                  <div className="admin-loading" role="status" aria-live="polite">
+                    <span className="admin-loading-spinner" aria-hidden="true" />
+                    <span>Memuat orders…</span>
+                  </div>
+                </td>
+              </tr>
+            ) : orders.length === 0 ? (
+              <tr className="table-state-row">
                 <td colSpan={7}>
                   <div className="table-empty">
                     <div className="table-empty-title">Belum ada order</div>
@@ -50,35 +72,51 @@ export default function OrdersTable({ orders, total, offset, limit, onCancel, on
             ) : (
               orders.map((o) => {
                 const method = methodChip(o);
+                const rowBusy = busyOrder === o.order_id;
                 return (
-                  <tr key={o.order_id}>
-                    <td className="mono order-id">{o.order_id}</td>
-                    <td>
-                      <div className="order-plan">{o.plan_name || '-'}</div>
-                      <div className="mono cell-dim">{rupiah(o.amount_idr)}</div>
+                  <tr key={o.order_id} aria-busy={rowBusy || undefined}>
+                    <td data-label="Order ID" className="mono order-id">
+                      <div className="cell-main">{o.order_id}</div>
                     </td>
-                    <td>
-                      <span className={method.className}>{method.label}</span>
-                      {method.note && <div className="cell-note mono">{method.note}</div>}
+                    <td data-label="Plan">
+                      <div className="cell-main">
+                        <div className="order-plan">{o.plan_name || '-'}</div>
+                        <div className="mono cell-dim">{rupiah(o.amount_idr)}</div>
+                      </div>
                     </td>
-                    <td>
-                      <StatusBadge state={o.status.toUpperCase()} />
+                    <td data-label="Method">
+                      <div className="cell-main">
+                        <span className={method.className}>{method.label}</span>
+                        {method.note && <div className="cell-note mono">{method.note}</div>}
+                      </div>
                     </td>
-                    <td className="mono cell-dim">{o.license_key || '—'}</td>
-                    <td className="mono cell-muted">{fmtDateTime(o.paid_at || o.created_at)}</td>
-                    <td className="text-right">
-                      {o.status === 'pending' ? (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-compact danger-text"
-                          onClick={() => onCancel(o)}
-                          title="Batalkan order pending"
-                        >
-                          Cancel
-                        </button>
-                      ) : (
-                        <span className="cell-muted mono">Completed</span>
-                      )}
+                    <td data-label="Status">
+                      <div className="cell-main">
+                        <StatusBadge state={o.status.toUpperCase()} />
+                      </div>
+                    </td>
+                    <td data-label="Issued Key" className="mono cell-dim">
+                      <div className="cell-main key-code">{o.license_key || '—'}</div>
+                    </td>
+                    <td data-label="Timestamp" className="mono cell-muted">
+                      <div className="cell-main">{fmtDateTime(o.paid_at || o.created_at)}</div>
+                    </td>
+                    <td data-label="Action" className="text-right">
+                      <div className="cell-main action-cell">
+                        {o.status === 'pending' ? (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-compact danger-text"
+                            onClick={() => onCancel(o)}
+                            disabled={rowBusy}
+                            title="Batalkan order pending"
+                          >
+                            {rowBusy ? 'Memproses…' : 'Cancel'}
+                          </button>
+                        ) : (
+                          <span className="cell-muted mono">Completed</span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -88,9 +126,14 @@ export default function OrdersTable({ orders, total, offset, limit, onCancel, on
         </table>
       </div>
 
-      <div className="table-foot">
-        <button type="button" className="btn-ghost btn-compact" onClick={onRefresh}>
-          Refresh
+      <div className="table-foot orders-foot">
+        <button
+          type="button"
+          className="btn-ghost btn-compact"
+          onClick={onRefresh}
+          disabled={loading}
+        >
+          {loading ? 'Memuat…' : 'Refresh'}
         </button>
         <Pager total={total} offset={offset} limit={limit} onPrev={onPrev} onNext={onNext} />
       </div>

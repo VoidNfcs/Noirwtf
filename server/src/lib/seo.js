@@ -10,7 +10,7 @@ export const SITE_NAME = 'noir';
 export const SITE_TITLE = 'noir — Mod Menu Roblox, ESP, Aimbot & License Store';
 
 export const SITE_DESCRIPTION =
-  'noir adalah mod menu Roblox PC dengan ESP, aimbot, movement, dan update otomatis. Bayar QRIS, key langsung terbit otomatis, tersedia trial gratis.';
+  'noir adalah mod menu Roblox PC dengan ESP, aimbot, movement, dan update otomatis. Bayar QRIS, key langsung terbit otomatis.';
 
 export const SITE_KEYWORDS = [
   'noir',

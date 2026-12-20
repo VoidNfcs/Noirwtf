@@ -22,6 +22,18 @@ export function clientIp(req) {
  * Returns { status, body } — 409 when this IP already used its trial.
  */
 export async function issueTrial(ip) {
+  const hours = await trialHours();
+  if (!(hours > 0)) {
+    return {
+      status: 403,
+      body: {
+        success: false,
+        code: 'trial_disabled',
+        message: 'Free trial is currently disabled',
+      },
+    };
+  }
+
   const prevResult = await query('SELECT * FROM trials WHERE ip = $1', [ip]);
   if (prevResult.rows[0]) {
     return {
@@ -61,7 +73,6 @@ export async function issueTrial(ip) {
       if (check.rows.length === 0) break;
     } while (attempts < 100);
 
-    const hours = await trialHours();
     const expiresAt = new Date(Date.now() + hours * 3_600_000).toISOString();
 
     await client.query(

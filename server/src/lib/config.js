@@ -52,5 +52,11 @@ export const TRUST_PROXY = ['1', 'true'].includes((process.env.TRUST_PROXY || ''
 // Maximum number of bytes accepted in a JSON body.
 export const BODY_LIMIT = 16 * 1024;
 
+// Brute-force protection for /api/v1/admin/*: after this many failed token
+// attempts from one IP within the window, further attempts get 429 until the
+// window expires. 0 disables the limiter. In-memory, i.e. per server instance.
+export const ADMIN_AUTH_MAX_FAILURES = intFromEnv('ADMIN_AUTH_MAX_FAILURES', 20);
+export const ADMIN_AUTH_WINDOW_MS = intFromEnv('ADMIN_AUTH_WINDOW_MS', 15 * 60_000);
+
 /** Project root (server/). Used to locate files under public/. */
 export { ROOT };

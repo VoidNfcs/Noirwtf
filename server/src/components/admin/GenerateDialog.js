@@ -1,13 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import useDialog from './useDialog';
 
 const PLANS = [
-  { value: '1d', label: '1 Hari', hours: 24, tag: '1D' },
-  { value: '7d', label: '1 Minggu', hours: 24 * 7, tag: '7D' },
-  { value: '30d', label: '1 Bulan', hours: 24 * 30, tag: '30D' },
-  { value: 'custom', label: 'Custom Hours', hours: null, tag: 'H' },
+  { value: '1d', label: '1 Hari', hours: 24 },
+  { value: '7d', label: '1 Minggu', hours: 24 * 7 },
+  { value: '30d', label: '1 Bulan', hours: 24 * 30 },
+  { value: 'custom', label: 'Custom Hours', hours: null },
 ];
+const MAX_CUSTOM_HOURS = 8760;
+
+function summaryText(totalHours) {
+  const h = Number(totalHours.toFixed(2));
+  const d = Number((totalHours / 24).toFixed(4));
+  return `${h} jam · ${d} hari`;
+}
 
 /**
  * Generate-keys dialog. Builds the real POST /admin/keys payload
@@ -21,8 +29,17 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [created, setCreated] = useState([]);
+  const [createdSummary, setCreatedSummary] = useState('');
   const [copied, setCopied] = useState(false);
+  const firstChoiceRef = useRef(null);
+  const panelRef = useDialog({
+    active: open,
+    onClose: close,
+    busy,
+    initialFocusRef: firstChoiceRef,
+  });
 
   if (!open) return null;
 
@@ -32,7 +49,9 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
     setQty('3');
     setNote('');
     setError('');
+    setFieldErrors({});
     setCreated([]);
+    setCreatedSummary('');
     setCopied(false);
   }
 
@@ -53,51 +72,82 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
 
   async function submit(e) {
     e.preventDefault();
-    setError('');
+    if (busy) return;
     const preset = PLANS.find((p) => p.value === plan);
-    const count = Math.min(50, Math.max(1, parseInt(qty, 10) || 1));
-    let totalHours = preset.hours;
+    const errs = {};
+    const countNum = Number(qty);
+    if (!Number.isInteger(countNum) || countNum < 1 || countNum > 50) {
+      errs.qty = 'Jumlah harus bilangan bulat 1–50';
+    }
+    let totalHours = preset?.hours ?? null;
     if (plan === 'custom') {
-      totalHours = Math.min(8760, Math.max(1, parseInt(hours, 10) || 12));
+      const h = Number(String(hours).trim().replace(',', '.'));
+      if (!Number.isFinite(h) || h <= 0) {
+        errs.hours = 'Durasi harus angka lebih dari 0';
+      } else if (h > MAX_CUSTOM_HOURS) {
+        errs.hours = `Durasi maksimal ${MAX_CUSTOM_HOURS.toLocaleString('id-ID')} jam`;
+      } else {
+        totalHours = h;
+      }
+    }
+    if (Object.keys(errs).length) {
+      setFieldErrors(errs);
+      setError('');
+      return;
     }
 
+    setFieldErrors({});
+    setError('');
     setBusy(true);
     try {
       const body = await onGenerate({
-        count,
-        duration_days: totalHours / 24,
+        count: countNum,
+        duration_days: Math.round((totalHours / 24) * 1e6) / 1e6,
         note: note.trim() || 'Generated via Admin',
       });
+      setCreatedSummary(summaryText(totalHours));
       setCreated(body.data?.keys || []);
     } catch (err) {
-      setError(err.message);
+      setError(err?.message || 'Gagal generate keys');
     } finally {
       setBusy(false);
     }
   }
 
   const preset = PLANS.find((p) => p.value === plan);
-  const summaryHours = plan === 'custom' ? parseInt(hours, 10) || 12 : preset.hours;
-  const summary = `${summaryHours} jam · ${(summaryHours / 24).toFixed(2)} hari`;
+  const customNumber = Number(String(hours).trim().replace(',', '.'));
+  const summaryHours =
+    plan === 'custom'
+      ? Number.isFinite(customNumber) && customNumber > 0 && customNumber <= MAX_CUSTOM_HOURS
+        ? customNumber
+        : null
+      : preset.hours;
+  const summary = summaryHours ? summaryText(summaryHours) : 'Durasi belum valid';
 
   return (
     <div
       className="modal-backdrop active"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Generate keys"
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="modal-panel surface-card gen-dialog">
+      <div
+        className="modal-panel surface-card gen-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="gen-title"
+        tabIndex={-1}
+        ref={panelRef}
+      >
         <div className="modal-head">
           <div>
             <div className="modal-kicker">Serial Key Generator</div>
-            <h3 className="modal-title">Generate Lisensi Baru</h3>
+            <h3 className="modal-title" id="gen-title">
+              Generate Lisensi Baru
+            </h3>
           </div>
-          <button type="button" className="icon-btn" onClick={close} aria-label="Tutup">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <button type="button" className="icon-btn" onClick={close} disabled={busy} aria-label="Tutup">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
@@ -107,12 +157,18 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
           <>
             <div className="dialog-body">
               <div className="paid-banner">
-                <span className="paid-icon">✓</span>
+                <span className="paid-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                </span>
                 <div>
                   <div className="text-sm font-semibold text-emerald-300">
                     {created.length} serial key berhasil dibuat
                   </div>
-                  <div className="text-xs text-emerald-400/80">{summary} sejak dibuat</div>
+                  <div className="text-xs text-emerald-400/80">
+                    {createdSummary} sejak dibuat
+                  </div>
                 </div>
               </div>
               <div className="keys-out">
@@ -124,6 +180,11 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
                 </div>
                 <pre>{created.join('\n')}</pre>
               </div>
+              {error && (
+                <div className="alert alert-danger" role="alert">
+                  {error}
+                </div>
+              )}
             </div>
             <div className="dialog-actions">
               <button type="button" className="btn-ghost" onClick={reset}>
@@ -135,17 +196,29 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
             </div>
           </>
         ) : (
-          <form onSubmit={submit}>
+          <form onSubmit={submit} noValidate>
             <div className="dialog-body">
               <div className="field">
-                <label className="field-label">Paket / Durasi</label>
-                <div className="plan-choices">
-                  {PLANS.map((p) => (
+                <span className="field-label" id="gen-plan-label">
+                  Paket / Durasi
+                </span>
+                <div className="plan-choices" role="group" aria-labelledby="gen-plan-label">
+                  {PLANS.map((p, index) => (
                     <button
                       key={p.value}
+                      ref={index === 0 ? firstChoiceRef : undefined}
                       type="button"
                       className={`plan-choice${plan === p.value ? ' active' : ''}`}
-                      onClick={() => setPlan(p.value)}
+                      aria-pressed={plan === p.value}
+                      onClick={() => {
+                        setPlan(p.value);
+                        setFieldErrors((prev) => {
+                          if (!prev.hours) return prev;
+                          const next = { ...prev };
+                          delete next.hours;
+                          return next;
+                        });
+                      }}
                     >
                       {p.label}
                     </button>
@@ -160,13 +233,29 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
                   </label>
                   <input
                     id="gen-hours"
-                    type="number"
-                    min="1"
-                    max="8760"
-                    className="admin-input mono"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    maxLength={8}
+                    className={`admin-input mono${fieldErrors.hours ? ' has-error' : ''}`}
                     value={hours}
-                    onChange={(e) => setHours(e.target.value)}
+                    aria-invalid={fieldErrors.hours ? 'true' : undefined}
+                    aria-describedby={fieldErrors.hours ? 'gen-hours-err' : undefined}
+                    onChange={(e) => {
+                      setHours(e.target.value);
+                      setFieldErrors((prev) => {
+                        if (!prev.hours) return prev;
+                        const next = { ...prev };
+                        delete next.hours;
+                        return next;
+                      });
+                    }}
                   />
+                  {fieldErrors.hours && (
+                    <p className="field-error" id="gen-hours-err">
+                      {fieldErrors.hours}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -177,13 +266,29 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
                   </label>
                   <input
                     id="gen-qty"
-                    type="number"
-                    min="1"
-                    max="50"
-                    className="admin-input mono"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={3}
+                    className={`admin-input mono${fieldErrors.qty ? ' has-error' : ''}`}
                     value={qty}
-                    onChange={(e) => setQty(e.target.value)}
+                    aria-invalid={fieldErrors.qty ? 'true' : undefined}
+                    aria-describedby={fieldErrors.qty ? 'gen-qty-err' : undefined}
+                    onChange={(e) => {
+                      setQty(e.target.value.replace(/\D/g, ''));
+                      setFieldErrors((prev) => {
+                        if (!prev.qty) return prev;
+                        const next = { ...prev };
+                        delete next.qty;
+                        return next;
+                      });
+                    }}
                   />
+                  {fieldErrors.qty && (
+                    <p className="field-error" id="gen-qty-err">
+                      {fieldErrors.qty}
+                    </p>
+                  )}
                 </div>
                 <div className="field">
                   <label className="field-label" htmlFor="gen-prefix">
@@ -216,11 +321,15 @@ export default function GenerateDialog({ open, onClose, onGenerate }) {
               </div>
 
               <div className="gen-summary mono">{summary}</div>
-              {error && <div className="alert alert-danger">{error}</div>}
+              {error && (
+                <div className="alert alert-danger" role="alert">
+                  {error}
+                </div>
+              )}
             </div>
 
             <div className="dialog-actions">
-              <button type="button" className="btn-ghost" onClick={close}>
+              <button type="button" className="btn-ghost" onClick={close} disabled={busy}>
                 Batal
               </button>
               <button type="submit" className="btn-accent" disabled={busy}>

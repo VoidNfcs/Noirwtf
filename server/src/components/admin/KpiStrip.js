@@ -21,9 +21,22 @@ function Card({ label, tone, icon, value, sub, subTone }) {
   );
 }
 
-/** The four KPI cards of the mockup, fed by the rows already loaded. */
-export default function KpiStrip({ keys, orders, orderCount }) {
-  const pending = orders.pending > 0 ? `${orders.pending} pending konfirmasi` : 'Semua order QRIS terverifikasi';
+/**
+ * The four KPI cards, fed by the server-side /admin/stats aggregates (whole
+ * database, not just the currently loaded table page).
+ */
+export default function KpiStrip({ stats }) {
+  const keys = stats?.keys;
+  const today = stats?.orders_today;
+  const orders = stats?.orders;
+  const has = Boolean(keys && today && orders);
+  const placeholder = stats === undefined ? 'Memuat statistik…' : 'Statistik belum tersedia';
+
+  const pendingLabel = !has
+    ? ''
+    : orders.pending > 0
+      ? `${orders.pending} pending konfirmasi`
+      : 'Tidak ada order pending';
 
   return (
     <section aria-label="KPI Overview" className="kpi-grid">
@@ -39,9 +52,17 @@ export default function KpiStrip({ keys, orders, orderCount }) {
             />
           </svg>
         }
-        value={orders.revenue > 0 ? rupiah(orders.revenue) : 'Rp 0'}
-        sub={orders.paid > 0 ? `+${orders.paid} order terbayar · halaman ini` : 'Belum ada order terbayar'}
-        subTone={orders.paid > 0 ? 'ok' : 'muted'}
+        value={has ? (orders.revenue_idr > 0 ? rupiah(orders.revenue_idr) : 'Rp 0') : '—'}
+        sub={
+          has
+            ? today.revenue_idr > 0
+              ? `+${rupiah(today.revenue_idr)} hari ini · ${today.paid} order`
+              : orders.paid > 0
+                ? `${orders.paid} order terbayar · belum ada hari ini`
+                : 'Belum ada order terbayar'
+            : placeholder
+        }
+        subTone={has && today.revenue_idr > 0 ? 'ok' : 'muted'}
       />
 
       <Card
@@ -56,8 +77,8 @@ export default function KpiStrip({ keys, orders, orderCount }) {
             />
           </svg>
         }
-        value={`${keys.active} active`}
-        sub={`${keys.trial} trial aktif · 1 key = 1 PC`}
+        value={has ? `${keys.active} active` : '—'}
+        sub={has ? `${keys.total} key total · ${keys.unused} belum terpakai` : placeholder}
         subTone="violet"
       />
 
@@ -73,9 +94,9 @@ export default function KpiStrip({ keys, orders, orderCount }) {
             />
           </svg>
         }
-        value={`${orders.paid} paid · halaman ini`}
-        sub={orderCount ? `${orderCount} order total · ${pending}` : pending}
-        subTone={orders.pending > 0 ? 'warn' : 'muted'}
+        value={has ? `${today.paid} paid hari ini` : '—'}
+        sub={has ? `${orders.total} order total · ${pendingLabel}` : placeholder}
+        subTone={has && orders.pending > 0 ? 'warn' : 'muted'}
       />
 
       <Card
@@ -88,8 +109,12 @@ export default function KpiStrip({ keys, orders, orderCount }) {
             <line x1="12" y1="17" x2="12" y2="21" />
           </svg>
         }
-        value={`${keys.bound} bound PCs`}
-        sub={`${keys.total - keys.bound} key belum terikat · halaman ini`}
+        value={has ? `${keys.bound} bound PCs` : '—'}
+        sub={
+          has
+            ? `${Math.max(0, keys.active - keys.bound)} key aktif belum terikat · ${keys.trial_active} trial aktif`
+            : placeholder
+        }
         subTone="muted"
       />
     </section>

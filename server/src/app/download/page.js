@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { connection } from 'next/server';
+import { trialHours } from '@/lib/settings';
 
 export const metadata = {
   title: 'Download Mod Roblox',
@@ -13,11 +15,14 @@ export const metadata = {
 // crawlable entry point and redirect target for bookmarked links.
 export const instant = false;
 
-export default function DownloadPage() {
+export default async function DownloadPage() {
+  await connection();
+  const trialEnabled = (await trialHours()) > 0;
+
   return (
     <main className="wrap">
       <div className="card pay-card">
-        <h1 className="pay-title">Download noir mod menu untuk Roblox</h1>
+        <h1 className="pay-title">Download mod noir menu untuk Roblox</h1>
         <p className="hint">
           File mod terbaru diunduh langsung dari beranda toko setelah serial key kamu
           diverifikasi. Satu key berlaku untuk satu PC dan bisa dipakai ulang selama masa
@@ -25,7 +30,10 @@ export default function DownloadPage() {
         </p>
 
         <ol className="download-steps">
-          <li>Punya serial key aktif dari paket yang dibeli atau trial gratis.</li>
+          <li>
+            Punya serial key aktif dari paket yang dibeli
+            {trialEnabled ? ' atau trial gratis' : ''}.
+          </li>
           <li>
             Buka beranda toko, lalu klik tombol <strong>Download</strong>.
           </li>

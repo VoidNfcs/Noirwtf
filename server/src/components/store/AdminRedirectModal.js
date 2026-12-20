@@ -18,7 +18,7 @@ export default function AdminRedirectModal({ open, onClose, onDone }) {
     e.preventDefault();
     const value = token.trim();
     if (!value) {
-      setError('ADMIN_TOKEN wajib diisi');
+      setError('Token admin wajib diisi');
       return;
     }
     setBusy(true);
@@ -48,18 +48,16 @@ export default function AdminRedirectModal({ open, onClose, onDone }) {
         </div>
       ) : (
         <form className="space-y-4" onSubmit={login}>
-          <p className="text-xs text-zinc-400">
-            Admin endpoints are protected by{' '}
-            <code className="text-zinc-200 bg-white/5 px-1.5 py-0.5 rounded">ADMIN_TOKEN</code>. Masukkan
-            token bearer untuk membuka dashboard.
-          </p>
+          <p className="text-xs text-zinc-400">Masukkan token admin untuk membuka dashboard.</p>
           <div>
-            <label className="field-label" htmlFor="admin-token">Admin token</label>
+            <label className="field-label" htmlFor="admin-token">
+              Admin token
+            </label>
             <input
               id="admin-token"
               type="password"
               className="key-input normal-case"
-              placeholder="••••••••••••••••••••••••"
+              placeholder="Masukkan token admin"
               autoComplete="current-password"
               value={token}
               onChange={(e) => setInput(e.target.value)}

@@ -1,5 +1,15 @@
 import { query } from './db.js';
 
+const LIMITS = {
+  nameMax: 60,
+  priceMax: 100_000_000,
+  durationMaxDays: 36_500,
+};
+
+function badRequest(code, message) {
+  return { status: 400, body: { success: false, code, message } };
+}
+
 export function mapPlan(row) {
   if (!row) return null;
   return {
@@ -40,7 +50,9 @@ export async function listAllPlans() {
 }
 
 export async function findPlan(id) {
-  const result = await query('SELECT * FROM plans WHERE id = $1', [Number(id)]);
+  const planId = Number(id);
+  if (!Number.isInteger(planId) || planId <= 0) return null;
+  const result = await query('SELECT * FROM plans WHERE id = $1', [planId]);
   return mapPlan(result.rows[0]);
 }
 
@@ -56,55 +68,82 @@ export async function updatePlan(id, body) {
 
   const fields = [];
   const values = [];
+  let clearMinutes = false;
 
   if (body.name !== undefined) {
+    const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
+    if (!name) return badRequest('bad_name', 'name must be a non-empty string');
+    if (name.length > LIMITS.nameMax) {
+      return badRequest('bad_name', `name must be at most ${LIMITS.nameMax} characters`);
+    }
     fields.push(`name = $${values.length + 1}`);
-    values.push(String(body.name).slice(0, 60));
+    values.push(name);
   }
+
   if (body.price_idr !== undefined) {
     const price = Number(body.price_idr);
-    if (!Number.isInteger(price) || price < 0) {
-      return { status: 400, body: { success: false, code: 'bad_price', message: 'price_idr must be a non-negative integer' } };
+    if (!Number.isInteger(price) || price < 0 || price > LIMITS.priceMax) {
+      return badRequest(
+        'bad_price',
+        `price_idr must be an integer between 0 and ${LIMITS.priceMax}`,
+      );
     }
     fields.push(`price_idr = $${values.length + 1}`);
     values.push(price);
   }
+
   if (body.duration_days !== undefined) {
     const days = Number(body.duration_days);
-    if (!Number.isFinite(days) || days <= 0) {
-      return { status: 400, body: { success: false, code: 'bad_duration', message: 'duration_days must be a positive number' } };
+    if (!Number.isFinite(days) || days <= 0 || days > LIMITS.durationMaxDays) {
+      return badRequest(
+        'bad_duration',
+        `duration_days must be a positive number up to ${LIMITS.durationMaxDays}`,
+      );
     }
     fields.push(`duration_days = $${values.length + 1}`);
     values.push(days);
+    clearMinutes = true;
   }
+
   if (body.minutes !== undefined) {
+    if (body.duration_days !== undefined) {
+      return badRequest('bad_duration', 'Send either duration_days or minutes, not both');
+    }
     if (body.minutes === null || body.minutes === '') {
-      fields.push('minutes = NULL');
+      clearMinutes = true;
     } else {
       const minutes = Number(body.minutes);
-      if (!Number.isInteger(minutes) || minutes <= 0) {
-        return { status: 400, body: { success: false, code: 'bad_minutes', message: 'minutes must be a positive integer or null' } };
-      }
-      if (body.duration_days !== undefined) {
-        return {
-          status: 400,
-          body: { success: false, code: 'bad_duration', message: 'Send either duration_days or minutes, not both' },
-        };
+      if (!Number.isInteger(minutes) || minutes <= 0 || minutes > LIMITS.durationMaxDays * 1440) {
+        return badRequest('bad_minutes', 'minutes must be a positive integer or null');
       }
       fields.push(`minutes = $${values.length + 1}`, `duration_days = $${values.length + 2}`);
       values.push(minutes, minutes / 1440);
     }
   }
-  // Switching to days clears a previous minute duration.
-  if (body.duration_days !== undefined) fields.push('minutes = NULL');
+
+  // Switching to days / clearing minutes removes a previous minute duration.
+  if (clearMinutes) fields.push('minutes = NULL');
+
   if (body.active !== undefined) {
+    if (typeof body.active !== 'boolean') {
+      return badRequest('bad_active', 'active must be a boolean');
+    }
+    if (!body.active && current.active) {
+      const others = await query('SELECT COUNT(*) AS c FROM plans WHERE active = 1 AND id <> $1', [
+        current.id,
+      ]);
+      if (Number(others.rows[0].c) === 0) {
+        return badRequest('last_active_plan', 'At least one plan must stay active');
+      }
+    }
     fields.push(`active = $${values.length + 1}`);
     values.push(body.active ? 1 : 0);
   }
+
   if (body.sort !== undefined) {
     const sort = Number(body.sort);
-    if (!Number.isInteger(sort)) {
-      return { status: 400, body: { success: false, code: 'bad_sort', message: 'sort must be an integer' } };
+    if (!Number.isInteger(sort) || Math.abs(sort) > 1_000_000) {
+      return badRequest('bad_sort', 'sort must be an integer');
     }
     fields.push(`sort = $${values.length + 1}`);
     values.push(sort);

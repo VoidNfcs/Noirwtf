@@ -4,14 +4,12 @@ import { useState } from 'react';
 import SettingsPanel from './SettingsPanel';
 
 /**
- * Settings tab: a compact card for the store-wide options that the mockup
- * groups under "config" (download file, store name / tagline). Trial length
- * is edited in the Prices tab.
+ * Settings tab: a compact card for the store-wide options (download file,
+ * store name / tagline). Trial length is edited in the Prices tab.
  */
 export default function SettingsTab({ settings, onSave }) {
   const [saving, setSaving] = useState(false);
-
-  if (!settings) return <p className="panel-copy">Memuat settings…</p>;
+  const [status, setStatus] = useState(null);
 
   return (
     <div className="settings-tab">
@@ -24,10 +22,16 @@ export default function SettingsTab({ settings, onSave }) {
       <SettingsPanel
         settings={settings}
         saving={saving}
+        status={status}
+        onDirty={() => setStatus(null)}
         onSave={async (payload) => {
           setSaving(true);
+          setStatus(null);
           try {
             await onSave(payload);
+            setStatus({ kind: 'ok', text: 'Tersimpan' });
+          } catch (err) {
+            setStatus({ kind: 'err', text: err.message || 'Gagal menyimpan settings' });
           } finally {
             setSaving(false);
           }

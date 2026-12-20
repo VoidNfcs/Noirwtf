@@ -1,8 +1,8 @@
 import { adminRoute } from '@/lib/admin-route';
 import { createKeysAction, listKeysAction } from '@/lib/admin-api';
-import { preflight, withErrors } from '@/lib/http';
+import { preflightNoCors, withErrors } from '@/lib/http';
 
-export const OPTIONS = withErrors(preflight);
+export const OPTIONS = withErrors(preflightNoCors, { cors: false });
 
 // GET /api/v1/admin/keys?q=&limit=&offset=
 export const GET = adminRoute(async (_body, _params, req) =>

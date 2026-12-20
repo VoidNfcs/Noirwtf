@@ -9,16 +9,34 @@ import {
   updateFields,
 } from './key-repo.js';
 
+const MAX_DURATION_DAYS = 36_500; // 100 years
+
 function parseDurationDays(value) {
   if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'boolean') return undefined;
   const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return undefined;
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_DURATION_DAYS) return undefined;
   return n;
 }
+
+const badDuration = () => ({
+  status: 400,
+  body: {
+    success: false,
+    code: 'bad_duration',
+    message: `duration_days must be a positive number up to ${MAX_DURATION_DAYS} or null`,
+  },
+});
 
 function expiryFromDays(days) {
   if (days == null) return null;
   return new Date(Date.now() + days * 86_400_000).toISOString();
+}
+
+function cleanNote(value) {
+  if (typeof value !== 'string') return null;
+  const note = value.trim().slice(0, 200);
+  return note || null;
 }
 
 /** Returns the normalized key, or null after marking the response as 400. */
@@ -58,14 +76,9 @@ export async function createKeysAction(body) {
   }
 
   const days = parseDurationDays(body.duration_days);
-  if (days === undefined) {
-    return {
-      status: 400,
-      body: { success: false, code: 'bad_duration', message: 'duration_days must be a positive number or null' },
-    };
-  }
+  if (days === undefined) return badDuration();
 
-  const note = typeof body.note === 'string' ? body.note.slice(0, 200) : null;
+  const note = cleanNote(body.note);
   const expires_at = expiryFromDays(days);
   const keys = await createKeys({ count, note, expiresAt: expires_at });
 
@@ -98,16 +111,11 @@ export async function patchKeyAction(key, body) {
 
   if (body.note !== undefined) {
     fields.push(`note = $${values.length + 1}`);
-    values.push(typeof body.note === 'string' ? body.note.slice(0, 200) : null);
+    values.push(cleanNote(body.note));
   }
   if (body.duration_days !== undefined) {
     const days = parseDurationDays(body.duration_days);
-    if (days === undefined) {
-      return {
-        status: 400,
-        body: { success: false, code: 'bad_duration', message: 'duration_days must be a positive number or null' },
-      };
-    }
+    if (days === undefined) return badDuration();
     fields.push(`expires_at = $${values.length + 1}`);
     values.push(expiryFromDays(days));
   }

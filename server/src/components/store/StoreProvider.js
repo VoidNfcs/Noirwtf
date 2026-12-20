@@ -114,8 +114,8 @@ export default function StoreProvider({ children, trialHours }) {
   const [trial, setTrial] = useState({ status: 'idle', key: '', message: '' });
 
   async function claimTrial() {
+    if (!(trialHours > 0) || trial.status === 'loading') return;
     setModal('trial');
-    if (trial.status === 'loading') return;
     setTrial({ status: 'loading', key: '', message: '' });
     try {
       const res = await fetch('/api/trial', { method: 'POST' });
@@ -644,46 +644,48 @@ export default function StoreProvider({ children, trialHours }) {
         </div>
       )}
 
-      {/* Free trial */}
-      <Modal
-        open={modal === 'trial'}
-        onClose={close}
-        kicker={`Free Trial · ${trialHours} Jam`}
-        title="Key Percobaan Gratis"
-      >
-        <div className="space-y-5">
-          <p className="muted">
-            Key trial <strong className="text-zinc-200 font-medium">aktif selama {trialHours} jam</strong> setelah
-            pertama kali dipakai. Terbatas 1x klaim per alamat IP / jaringan.
-          </p>
+      {/* Free trial (only mounted while the trial is enabled) */}
+      {trialHours > 0 && (
+        <Modal
+          open={modal === 'trial'}
+          onClose={close}
+          kicker={`Free Trial · ${trialHours} Jam`}
+          title="Key Percobaan Gratis"
+        >
+          <div className="space-y-5">
+            <p className="muted">
+              Key trial <strong className="text-zinc-200 font-medium">aktif selama {trialHours} jam</strong> setelah
+              pertama kali dipakai. Terbatas 1x klaim per alamat IP / jaringan.
+            </p>
 
-          {trial.status === 'loading' && <p className="muted">Menerbitkan key trial…</p>}
-          {trial.status === 'err' && <div className="alert alert-danger">{trial.message}</div>}
+            {trial.status === 'loading' && <p className="muted">Menerbitkan key trial…</p>}
+            {trial.status === 'err' && <div className="alert alert-danger">{trial.message}</div>}
 
-          {trial.status === 'ok' && (
-            <>
-              <div>
-                <div className="key-label-row">
-                  <span>TRIAL KEY</span>
-                  <span className="text-emerald-400">● Status: Ready</span>
+            {trial.status === 'ok' && (
+              <>
+                <div>
+                  <div className="key-label-row">
+                    <span>TRIAL KEY</span>
+                    <span className="text-emerald-400">● Status: Ready</span>
+                  </div>
+                  <div className="key-row">
+                    <input
+                      readOnly
+                      value={trial.key}
+                      className="key-input readonly trial"
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <CopyButton value={trial.key} onCopied={showToast} />
+                  </div>
                 </div>
-                <div className="key-row">
-                  <input
-                    readOnly
-                    value={trial.key}
-                    className="key-input readonly trial"
-                    onFocus={(e) => e.target.select()}
-                  />
-                  <CopyButton value={trial.key} onCopied={showToast} />
-                </div>
-              </div>
-              <button type="button" className="btn-light w-full" onClick={() => checkKey(trial.key)}>
-                Gunakan &amp; Download Loader
-              </button>
-            </>
-          )}
-        </div>
-      </Modal>
+                <button type="button" className="btn-light w-full" onClick={() => checkKey(trial.key)}>
+                  Gunakan &amp; Download Loader
+                </button>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {/* Key check + download */}
       <Modal open={modal === 'download'} onClose={close} kicker="Client Loader" title="Download noir mod menu">
@@ -732,11 +734,16 @@ export default function StoreProvider({ children, trialHours }) {
             Belum punya key?{' '}
             <Link href="#harga" className="link" onClick={close}>
               Lihat price list
-            </Link>{' '}
-            atau{' '}
-            <button type="button" className="link" onClick={claimTrial}>
-              ambil trial gratis
-            </button>
+            </Link>
+            {trialHours > 0 && (
+              <>
+                {' '}
+                atau{' '}
+                <button type="button" className="link" onClick={claimTrial}>
+                  ambil trial gratis
+                </button>
+              </>
+            )}
             .
           </p>
         </div>
