@@ -281,6 +281,7 @@ namespace config
 		write_bool(ss, "knock_check", settings::aimbot::knock_check);
 		write_bool(ss, "anti_katana", settings::aimbot::anti_katana);
 		write_bool(ss, "sticky_aim", settings::aimbot::sticky_aim);
+		write_bool(ss, "visible_check", settings::aimbot::visible_check);
 		write_bool(ss, "health_check_enabled", settings::aimbot::health_check_enabled);
 		write_float(ss, "min_health", settings::aimbot::min_health);
 		write_bool(ss, "triggerbot_enabled", settings::aimbot::triggerbot::enabled);
@@ -293,6 +294,7 @@ namespace config
 		write_bool(ss, "triggerbot_max_distance_enabled", settings::aimbot::triggerbot::max_distance_enabled);
 		write_float(ss, "triggerbot_max_distance", settings::aimbot::triggerbot::max_distance);
 		write_bool(ss, "triggerbot_wallcheck", settings::aimbot::triggerbot::wallcheck);
+		write_bool(ss, "triggerbot_visible_check", settings::aimbot::triggerbot::visible_check);
 		ss << "  },\n";
 
 		ss << "  \"silentaim\": {\n";
@@ -334,6 +336,7 @@ namespace config
 		write_bool(ss, "triggerbot_max_distance_enabled", settings::silentaim::triggerbot::max_distance_enabled);
 		write_float(ss, "triggerbot_max_distance", settings::silentaim::triggerbot::max_distance);
 		write_bool(ss, "triggerbot_wallcheck", settings::silentaim::triggerbot::wallcheck);
+		write_bool(ss, "triggerbot_visible_check", settings::silentaim::triggerbot::visible_check);
 		ss << "  },\n";
 
 		ss << "  \"rage\": {\n";
@@ -554,8 +557,20 @@ namespace config
 		settings::aimbot::knock_check = false;
 		settings::aimbot::anti_katana = false;
 		settings::aimbot::sticky_aim = false;
+		settings::aimbot::visible_check = false;
 		settings::aimbot::health_check_enabled = false;
 		settings::aimbot::min_health = 0.0f;
+		settings::aimbot::triggerbot::enabled = false;
+		settings::aimbot::triggerbot::keybind = 0;
+		settings::aimbot::triggerbot::activation_mode = 0;
+		settings::aimbot::triggerbot::fire_mode = 0;
+		settings::aimbot::triggerbot::clicks_per_second = 10.f;
+		settings::aimbot::triggerbot::hold_duration = 0.15f;
+		settings::aimbot::triggerbot::reaction_ms = 80.f;
+		settings::aimbot::triggerbot::max_distance = 300.f;
+		settings::aimbot::triggerbot::max_distance_enabled = false;
+		settings::aimbot::triggerbot::wallcheck = false;
+		settings::aimbot::triggerbot::visible_check = false;
 		settings::silentaim::enabled = false;
 		settings::silentaim::keybind = 0;
 		settings::silentaim::activation_mode = 1;
@@ -580,6 +595,17 @@ namespace config
 		settings::silentaim::min_health = 0.0f;
 		settings::silentaim::hitchance_enabled = false;
 		settings::silentaim::hitchance = 100.0f;
+		settings::silentaim::triggerbot::enabled = false;
+		settings::silentaim::triggerbot::keybind = 0;
+		settings::silentaim::triggerbot::activation_mode = 0;
+		settings::silentaim::triggerbot::fire_mode = 0;
+		settings::silentaim::triggerbot::clicks_per_second = 10.f;
+		settings::silentaim::triggerbot::hold_duration = 0.15f;
+		settings::silentaim::triggerbot::reaction_ms = 80.f;
+		settings::silentaim::triggerbot::max_distance = 300.f;
+		settings::silentaim::triggerbot::max_distance_enabled = false;
+		settings::silentaim::triggerbot::wallcheck = false;
+		settings::silentaim::triggerbot::visible_check = false;
 
 		settings::rage::hitsounds = false;
 		settings::rage::hitsound_type = 0;
@@ -788,6 +814,7 @@ namespace config
 			settings::aimbot::knock_check = read_bool(aimbot_section, "knock_check", settings::aimbot::knock_check);
 			settings::aimbot::anti_katana = read_bool(aimbot_section, "anti_katana", settings::aimbot::anti_katana);
 			settings::aimbot::sticky_aim = read_bool(aimbot_section, "sticky_aim", settings::aimbot::sticky_aim);
+			settings::aimbot::visible_check = read_bool(aimbot_section, "visible_check", settings::aimbot::visible_check);
 			settings::aimbot::health_check_enabled = read_bool(aimbot_section, "health_check_enabled", settings::aimbot::health_check_enabled);
 			settings::aimbot::min_health = read_float(aimbot_section, "min_health", settings::aimbot::min_health);
 			settings::aimbot::triggerbot::enabled = read_bool(aimbot_section, "triggerbot_enabled", settings::aimbot::triggerbot::enabled);
@@ -800,6 +827,7 @@ namespace config
 			settings::aimbot::triggerbot::max_distance_enabled = read_bool(aimbot_section, "triggerbot_max_distance_enabled", settings::aimbot::triggerbot::max_distance_enabled);
 			settings::aimbot::triggerbot::max_distance = read_float(aimbot_section, "triggerbot_max_distance", settings::aimbot::triggerbot::max_distance);
 			settings::aimbot::triggerbot::wallcheck = read_bool(aimbot_section, "triggerbot_wallcheck", settings::aimbot::triggerbot::wallcheck);
+			settings::aimbot::triggerbot::visible_check = read_bool(aimbot_section, "triggerbot_visible_check", settings::aimbot::triggerbot::visible_check);
 		}
 
 		if (!silentaim_section.empty())
@@ -844,6 +872,7 @@ namespace config
 			settings::silentaim::triggerbot::max_distance_enabled = read_bool(silentaim_section, "triggerbot_max_distance_enabled", settings::silentaim::triggerbot::max_distance_enabled);
 			settings::silentaim::triggerbot::max_distance = read_float(silentaim_section, "triggerbot_max_distance", settings::silentaim::triggerbot::max_distance);
 			settings::silentaim::triggerbot::wallcheck = read_bool(silentaim_section, "triggerbot_wallcheck", settings::silentaim::triggerbot::wallcheck);
+			settings::silentaim::triggerbot::visible_check = read_bool(silentaim_section, "triggerbot_visible_check", settings::silentaim::triggerbot::visible_check);
 		}
 
 		if (!rage_section.empty())

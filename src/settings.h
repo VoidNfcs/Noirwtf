@@ -67,6 +67,7 @@ namespace settings
 			inline float max_distance{ 300.f };
 			inline bool max_distance_enabled{ false };
 			inline bool wallcheck{ false };
+			inline bool visible_check{ false };
 		}
 
 		inline bool offset_enabled{ false };
@@ -278,6 +279,7 @@ namespace settings
 			inline float max_distance{ 300.f };
 			inline bool max_distance_enabled{ false };
 			inline bool wallcheck{ false };
+			inline bool visible_check{ false };
 		}
 	}
 

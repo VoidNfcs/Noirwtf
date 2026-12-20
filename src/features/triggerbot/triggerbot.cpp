@@ -17,46 +17,10 @@
 #include <render/render.h>
 #include <mutex>
 
-static bool is_player_knocked(const cache::entity_t& player)
+static bool is_valid_world_pos(const math::vector3& pos)
 {
-	if (player.instance.address == 0)
-		return false;
-
-	rbx::model_instance_t model_instance = player.get_character_model();
-	if (model_instance.address == 0)
-		return false;
-
-	rbx::instance_t body_effects = model_instance.find_first_child("BodyEffects");
-	if (body_effects.address == 0)
-	{
-		std::vector<rbx::instance_t> children = model_instance.get_children();
-		for (const auto& child : children)
-		{
-			if (child.get_name() == "BodyEffects")
-			{
-				body_effects = child;
-				break;
-			}
-		}
-		if (body_effects.address == 0)
-			return false;
-	}
-
-	rbx::instance_t ko = body_effects.find_first_child("K.O");
-	if (ko.address == 0)
-		return false;
-
-	std::string ko_class = ko.get_class_name();
-	if (ko_class != "BoolValue")
-		return false;
-
-	bool value = false;
-	try {
-		value = memory->read<bool>(ko.address + Offsets::Misc::Value);
-	} catch (...) {
-		value = false;
-	}
-	return value;
+	return std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z) &&
+		!(pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f);
 }
 
 static void mouse_left_down()
@@ -223,6 +187,22 @@ static bool get_entity_world_pos(const cache::entity_t& entity, math::vector3& o
 
 static bool get_camera_position(math::vector3& out_pos)
 {
+	// Read the camera world position directly. The VisualEngine matrix is a
+	// projection matrix, so decomposing a camera position from it yields garbage.
+	if (game::camera != 0)
+	{
+		try
+		{
+			math::vector3 pos = memory->read<math::vector3>(game::camera + Offsets::Camera::Position);
+			if (is_valid_world_pos(pos))
+			{
+				out_pos = pos;
+				return true;
+			}
+		}
+		catch (...) {}
+	}
+
 	if (!game::visengine.address) return false;
 
 	try
@@ -231,13 +211,71 @@ static bool get_camera_position(math::vector3& out_pos)
 		float ix = -(view.m[0][0] * view.m[0][3] + view.m[1][0] * view.m[1][3] + view.m[2][0] * view.m[2][3]);
 		float iy = -(view.m[0][1] * view.m[0][3] + view.m[1][1] * view.m[1][3] + view.m[2][1] * view.m[2][3]);
 		float iz = -(view.m[0][2] * view.m[0][3] + view.m[1][2] * view.m[1][3] + view.m[2][2] * view.m[2][3]);
-		out_pos = { ix, iy, iz };
-		return true;
+		math::vector3 pos{ ix, iy, iz };
+		if (is_valid_world_pos(pos))
+		{
+			out_pos = pos;
+			return true;
+		}
 	}
-	catch (...)
-	{
+	catch (...) {}
+
+	return false;
+}
+
+static bool is_point_on_screen(const math::vector3& world, const math::matrix4& view, const math::vector2& dims)
+{
+	math::vector2 screen{};
+	if (!game::visengine.world_to_screen(world, screen, dims, view))
 		return false;
+
+	const float sx = screen.x - game::window_offset_x;
+	const float sy = screen.y - game::window_offset_y;
+	return sx >= 0.0f && sy >= 0.0f && sx <= dims.x && sy <= dims.y;
+}
+
+// Checks whether a target is unobstructed by world geometry. When require_on_screen
+// is true (Visible Check), the target must also project inside the viewport.
+static bool is_entity_visible_from_camera(
+	const cache::entity_t& entity,
+	const math::vector3& camera_pos,
+	const math::matrix4& view,
+	const math::vector2& dims,
+	bool require_on_screen)
+{
+	static const char* visibility_parts[] = { "Head", "HumanoidRootPart", "UpperTorso", "Torso" };
+
+	for (const char* name : visibility_parts)
+	{
+		auto it = entity.parts.find(name);
+		if (it == entity.parts.end() || !it->second.address)
+			continue;
+
+		rbx::part_t part{ it->second };
+		rbx::primitive_t prim = part.get_primitive();
+		if (!prim.address) continue;
+
+		math::vector3 pos{};
+		try
+		{
+			pos = prim.get_position();
+		}
+		catch (...)
+		{
+			continue;
+		}
+
+		if (!is_valid_world_pos(pos))
+			continue;
+
+		if (require_on_screen && !is_point_on_screen(pos, view, dims))
+			continue;
+
+		if (wallcheck->is_visible(camera_pos, pos))
+			return true;
 	}
+
+	return false;
 }
 
 static bool is_crosshair_on_target(
@@ -349,10 +387,10 @@ static void triggerbot_tick(
 	bool max_dist_enabled,
 	float max_dist,
 	bool use_teamcheck,
-	bool use_knockcheck,
 	bool use_healthcheck,
 	float min_health,
 	bool use_wallcheck,
+	bool use_visible_check,
 	bool use_fov,
 	float fov,
 	int fire_mode,
@@ -379,10 +417,15 @@ static void triggerbot_tick(
 		local_snapshot = cache::cached_local_player;
 	}
 
+	const bool needs_visibility = use_wallcheck || use_visible_check;
 	math::vector3 camera_pos{};
 	bool has_camera = false;
-	if (use_wallcheck)
+	if (needs_visibility)
+	{
 		has_camera = get_camera_position(camera_pos);
+		if (!has_camera && local_snapshot.instance.address != 0)
+			has_camera = get_entity_world_pos(local_snapshot, camera_pos);
+	}
 
 	bool found_target = false;
 
@@ -398,7 +441,7 @@ static void triggerbot_tick(
 			continue;
 
 		// always skip knocked/dead players
-		if (entity.health <= 0.f || is_player_knocked(entity))
+		if (cache::is_dead_or_knocked(entity))
 			continue;
 
 		if (use_healthcheck && entity.health < min_health)
@@ -418,14 +461,11 @@ static void triggerbot_tick(
 			fov_passed = true;
 		}
 
-		if (use_wallcheck && has_camera)
+		if (needs_visibility)
 		{
-			math::vector3 entity_pos{};
-			if (get_entity_world_pos(entity, entity_pos))
-			{
-				if (!wallcheck->is_visible(camera_pos, entity_pos))
-					continue;
-			}
+			// Fail closed when the camera origin or target visibility cannot be resolved.
+			if (!has_camera || !is_entity_visible_from_camera(entity, camera_pos, view, dims, use_visible_check))
+				continue;
 		}
 
 		// If FOV check passed (silent aim triggerbot), fire without needing crosshair on target.
@@ -521,10 +561,10 @@ void triggerbot::run_aimbot()
 			settings::aimbot::triggerbot::max_distance_enabled,
 			settings::aimbot::triggerbot::max_distance,
 			settings::aimbot::teamcheck,
-			settings::aimbot::knock_check,
 			settings::aimbot::health_check_enabled,
 			settings::aimbot::min_health,
 			settings::aimbot::triggerbot::wallcheck,
+			settings::aimbot::triggerbot::visible_check,
 			false,
 			0.0f,
 			settings::aimbot::triggerbot::fire_mode,
@@ -570,10 +610,10 @@ void triggerbot::run_silentaim()
 			settings::silentaim::triggerbot::max_distance_enabled,
 			settings::silentaim::triggerbot::max_distance,
 			settings::silentaim::teamcheck,
-			settings::silentaim::knock_check,
 			settings::silentaim::health_check_enabled,
 			settings::silentaim::min_health,
 			settings::silentaim::triggerbot::wallcheck,
+			settings::silentaim::triggerbot::visible_check,
 			settings::silentaim::use_fov,
 			settings::silentaim::fov,
 			settings::silentaim::triggerbot::fire_mode,

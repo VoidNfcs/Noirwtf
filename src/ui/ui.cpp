@@ -1540,6 +1540,8 @@ static void TabTrigger() {
     ComboI("tb.act", "Activation", kActMode, kActCount, settings::aimbot::triggerbot::activation_mode);
     ComboI("tb.fm", "Fire Mode", kFireMode, kFireModeCount, settings::aimbot::triggerbot::fire_mode);
     SliderF("tb.react", "Reaction (ms)", settings::aimbot::triggerbot::reaction_ms, 1.f, 300.f, "%.0f ms");
+    Checkbox("tb.wc", "Wallcheck", settings::aimbot::triggerbot::wallcheck);
+    Checkbox("tb.vis", "Visible Check", settings::aimbot::triggerbot::visible_check);
     GEnd();
     ImGui::EndChild();
 
@@ -1555,6 +1557,7 @@ static void TabTrigger() {
     SliderF("sat.hold", "Hold", settings::silentaim::triggerbot::hold_duration, 0.05f, 0.5f, "%.2f s");
     SliderF("sat.react", "Reaction", settings::silentaim::triggerbot::reaction_ms, 0.f, 300.f, "%.0f ms");
     Checkbox("sat.wc", "Wallcheck", settings::silentaim::triggerbot::wallcheck);
+    Checkbox("sat.vis", "Visible Check", settings::silentaim::triggerbot::visible_check);
     Checkbox("sat.md", "Max Distance", settings::silentaim::triggerbot::max_distance_enabled);
     if (settings::silentaim::triggerbot::max_distance_enabled)
         SliderF("sat.mdv", "Distance", settings::silentaim::triggerbot::max_distance, 10.f, 1000.f, "%.0f");
