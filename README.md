@@ -112,13 +112,22 @@ Noirbeta/
     ├── test/smoke.mjs          # End-to-end smoke test
     ├── admin-check.mjs         # Pengecekan UI admin/toko via Playwright
     ├── public/download/        # (kosong) zip mod tidak di-commit, di-host terpisah
+    ├── public/<key>.txt        # Verification key IndexNow (Bing/Yandex/Naver)
     └── src/
         ├── app/
-        │   ├── page.js                 # Landing toko
+        │   ├── layout.js               # Metadata global, font, viewport
+        │   ├── page.js                 # Landing toko + FAQ + JSON-LD
         │   ├── pay/page.js             # Halaman pembayaran QRIS + key
-        │   ├── download/page.js        # Form download dengan key
+        │   ├── pay/layout.js           # Metadata noindex pembayaran
+        │   ├── download/page.js        # Halaman download + info key
         │   ├── admin/page.js           # Dashboard admin
+        │   ├── admin/layout.js         # Metadata noindex admin
         │   ├── health/route.js         # Health check
+        │   ├── robots.js               # robots.txt
+        │   ├── sitemap.js              # sitemap.xml
+        │   ├── manifest.js             # manifest.webmanifest
+        │   ├── opengraph-image.js      # OG image 1200x630
+        │   ├── twitter-image.js        # Twitter card image 1200x630
         │   └── api/
         │       ├── v1/validate/        # Validasi lisensi untuk client C++
         │       ├── v1/admin/           # keys, orders, plans, settings, stats, demo-token
@@ -139,6 +148,7 @@ Noirbeta/
             ├── plans.js settings.js trials.js download.js
             ├── admin-api.js admin-auth.js admin-route.js admin-client.js
             ├── rate-limit.js http.js stats.js format.js
+            ├── seo.js og-image.js          # Konstanta SEO + renderer OG/Twitter image
             └── ...
 ```
 
@@ -276,7 +286,7 @@ Dokumentasi lengkap request/response ada di [`server/README.md`](server/README.m
 Production berjalan di Vercel:
 
 - **URL:** <https://noirwtf.vercel.app/>
-- **Project Vercel:** `noir-license-server` (Root Directory = `server`)
+- **Project Vercel:** `noirwtf` (Root Directory = `server`)
 - **Region:** `sin1` (Singapore, dekat NeonDB `ap-southeast-1`)
 - **Build:** `npm ci` + `npm run build`, framework Next.js
 
@@ -291,6 +301,13 @@ Production berjalan di Vercel:
 - File zip mod (`public/download/*.zip`, ~144 MB) tidak di-commit ke git dan tidak ikut Vercel; upload ke hosting/CDN terpisah lalu isi URL absolutnya di admin -> **Settings -> File download**.
 - Jika **IP Whitelist** Premku aktif, pastikan IP egress server/Vercel diizinkan.
 - `public/offsets.json` (bila ada) ikut ter-deploy; untuk domain kustom arahkan DNS ke Vercel.
+
+### SEO
+- Metadata global di `server/src/app/layout.js` (title template, description, keywords, Open Graph, Twitter, robots/googlebot, manifest, theme color) dan konstanta terpusat di `src/lib/seo.js` (`SITE_URL` default `https://noirwtf.vercel.app`, bisa di-override lewat `NEXT_PUBLIC_SITE_URL`).
+- `opengraph-image.js` dan `twitter-image.js` menghasilkan gambar 1200x630; `robots.js` mengizinkan `/` dan memblokir `/api/`, `/admin`, `/pay`, `/health`; `sitemap.js` mendaftarkan `/` dan `/download`.
+- Landing page memuat JSON-LD `WebSite`, `Organization`, `SoftwareApplication` (offers dari paket aktif), dan `FAQPage`. `/admin` dan `/pay` memakai metadata `noindex`.
+- Verifikasi Google Search Console / Bing Webmaster Tools didukung lewat env `GOOGLE_SITE_VERIFICATION` / `BING_SITE_VERIFICATION` di Vercel, lalu submit `https://noirwtf.vercel.app/sitemap.xml`.
+- URL baru di-submit ke IndexNow (`api.indexnow.org`) memakai key di `server/public/<key>.txt` setiap kali konten penting berubah.
 
 ---
 

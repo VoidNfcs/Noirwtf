@@ -1660,6 +1660,75 @@ body:has(.store-root) {
   color: #52525b;
 }
 
+.store-footer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.store-footer-nav a {
+  color: #a1a1aa;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.store-footer-nav a:hover {
+  color: #fff;
+}
+
+/* FAQ */
+.faq {
+  scroll-margin-top: 96px;
+}
+
+.faq-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 768px) {
+  .faq-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.faq-item {
+  padding: 20px;
+}
+
+.faq-item h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: #fff;
+}
+
+.faq-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #a1a1aa;
+}
+
+/* Download page steps */
+.download-steps {
+  margin: 18px 0 24px;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #a1a1aa;
+}
+
+.download-steps strong {
+  color: #fff;
+}
+
 /* Dialogs */
 .modal-backdrop {
   position: fixed;
