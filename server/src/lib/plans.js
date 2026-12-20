@@ -1,0 +1,126 @@
+import { query } from './db.js';
+
+export function mapPlan(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    price_idr: row.price_idr,
+    duration_days: row.duration_days,
+    minutes: row.minutes ?? null,
+    active: !!row.active,
+    sort: row.sort,
+  };
+}
+
+/** Human duration label: prefers `minutes` for short plans, else days. */
+export function planLabel(plan) {
+  if (!plan) return '';
+  if (plan.minutes) {
+    const m = Number(plan.minutes);
+    if (m % 60 === 0) return m === 60 ? '1 jam' : `${m / 60} jam`;
+    return `${m} menit`;
+  }
+  const d = Number(plan.duration_days);
+  if (d === 1) return '1 hari';
+  if (d === 7) return '1 minggu';
+  if (d === 30) return '1 bulan';
+  return `${d} hari`;
+}
+
+export async function listActivePlans() {
+  const result = await query('SELECT * FROM plans WHERE active = 1 ORDER BY sort, id');
+  return result.rows.map(mapPlan);
+}
+
+export async function listAllPlans() {
+  const result = await query('SELECT * FROM plans ORDER BY sort, id');
+  return result.rows.map(mapPlan);
+}
+
+export async function findPlan(id) {
+  const result = await query('SELECT * FROM plans WHERE id = $1', [Number(id)]);
+  return mapPlan(result.rows[0]);
+}
+
+export async function findPlanByCode(code) {
+  const result = await query('SELECT * FROM plans WHERE code = $1', [code]);
+  return mapPlan(result.rows[0]);
+}
+
+/** PATCH semantics: only fields present in `body` are written. */
+export async function updatePlan(id, body) {
+  const current = await findPlan(id);
+  if (!current) return { status: 404, body: { success: false, code: 'not_found', message: 'Plan not found' } };
+
+  const fields = [];
+  const values = [];
+
+  if (body.name !== undefined) {
+    fields.push(`name = $${values.length + 1}`);
+    values.push(String(body.name).slice(0, 60));
+  }
+  if (body.price_idr !== undefined) {
+    const price = Number(body.price_idr);
+    if (!Number.isInteger(price) || price < 0) {
+      return { status: 400, body: { success: false, code: 'bad_price', message: 'price_idr must be a non-negative integer' } };
+    }
+    fields.push(`price_idr = $${values.length + 1}`);
+    values.push(price);
+  }
+  if (body.duration_days !== undefined) {
+    const days = Number(body.duration_days);
+    if (!Number.isFinite(days) || days <= 0) {
+      return { status: 400, body: { success: false, code: 'bad_duration', message: 'duration_days must be a positive number' } };
+    }
+    fields.push(`duration_days = $${values.length + 1}`);
+    values.push(days);
+  }
+  if (body.minutes !== undefined) {
+    if (body.minutes === null || body.minutes === '') {
+      fields.push('minutes = NULL');
+    } else {
+      const minutes = Number(body.minutes);
+      if (!Number.isInteger(minutes) || minutes <= 0) {
+        return { status: 400, body: { success: false, code: 'bad_minutes', message: 'minutes must be a positive integer or null' } };
+      }
+      if (body.duration_days !== undefined) {
+        return {
+          status: 400,
+          body: { success: false, code: 'bad_duration', message: 'Send either duration_days or minutes, not both' },
+        };
+      }
+      fields.push(`minutes = $${values.length + 1}`, `duration_days = $${values.length + 2}`);
+      values.push(minutes, minutes / 1440);
+    }
+  }
+  // Switching to days clears a previous minute duration.
+  if (body.duration_days !== undefined) fields.push('minutes = NULL');
+  if (body.active !== undefined) {
+    fields.push(`active = $${values.length + 1}`);
+    values.push(body.active ? 1 : 0);
+  }
+  if (body.sort !== undefined) {
+    const sort = Number(body.sort);
+    if (!Number.isInteger(sort)) {
+      return { status: 400, body: { success: false, code: 'bad_sort', message: 'sort must be an integer' } };
+    }
+    fields.push(`sort = $${values.length + 1}`);
+    values.push(sort);
+  }
+
+  if (!fields.length) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        code: 'nothing_to_update',
+        message: 'Provide name, price_idr, duration_days, minutes, active or sort',
+      },
+    };
+  }
+
+  await query(`UPDATE plans SET ${fields.join(', ')} WHERE id = $${values.length + 1}`, [...values, current.id]);
+  return { status: 200, body: { success: true, data: await findPlan(current.id) } };
+}

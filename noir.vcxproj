@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{4B6AF5B5-9451-4B9A-BF99-CFB7CDDADEE4}</ProjectGuid>
+    <RootNamespace>noir</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+  </ImportGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <LinkIncremental>false</LinkIncremental>
+    <OutDir>$(SolutionDir)dist\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\Release\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <LinkIncremental>true</LinkIncremental>
+    <OutDir>$(SolutionDir)build\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\Debug\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src/features/spotify;$(ProjectDir)ext;$(ProjectDir)ext/imgui;$(ProjectDir)ext/imgui/backends;$(ProjectDir)ext/imgui/misc;$(ProjectDir)ext/ft/freetype/include;$(ProjectDir)ext/Clipper2Lib/include;$(ProjectDir)ext/json;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(ProjectDir)ext/ft/freetype/lib/x64;$(ProjectDir)ext/libs;$(ProjectDir)ext/imgui/include;$(ProjectDir)ext;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>d3d11.lib;d3dcompiler.lib;dxgi.lib;freetype.lib;blake3.lib;zstd_static.lib;libcurl.lib;winhttp.lib;bcrypt.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <UACExecutionLevel>requireAdministrator</UACExecutionLevel>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>Disabled</Optimization>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src/features/spotify;$(ProjectDir)ext;$(ProjectDir)ext/imgui;$(ProjectDir)ext/imgui/backends;$(ProjectDir)ext/imgui/misc;$(ProjectDir)ext/ft/freetype/include;$(ProjectDir)ext/Clipper2Lib/include;$(ProjectDir)ext/json;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(ProjectDir)ext/ft/freetype/lib/x64;$(ProjectDir)ext/libs;$(ProjectDir)ext/imgui/include;$(ProjectDir)ext;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>d3d11.lib;d3dcompiler.lib;dxgi.lib;freetype.lib;blake3.lib;zstd_static.lib;libcurl.lib;winhttp.lib;bcrypt.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <UACExecutionLevel>requireAdministrator</UACExecutionLevel>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="src\features\highlight_chams\highlight_chams.h" />
+    <ClInclude Include="src\features\highlight_chams\instance_create.h" />
+    <ClInclude Include="src\features\lighting\skyshader\NaziBridge.h" />
+    <ClInclude Include="src\features\lighting\skyshader\skyshader.h" />
+    <ClInclude Include="src\features\native_chams\NativeChams.h" />
+    <ClInclude Include="src\features\rage\fling\fling.h" />
+    <ClInclude Include="src\features\rage\infiniteshot\infiniteshot.h" />
+    <ClInclude Include="src\features\skinchanger\skinchanger.h" />
+    <ClInclude Include="src\gamesupport\gamesupport.h" />
+    <ClInclude Include="src\memory\evasion.h" />
+    <ClInclude Include="src\memory\memory.h" />
+    <ClInclude Include="src\memory\syscall_gate.h" />
+    <ClInclude Include="src\memory\xstr.h" />
+    <ClInclude Include="src\Offsets\AutoUpdater.hpp" />
+    <ClInclude Include="src\Offsets\FFlags.hpp" />
+    <ClInclude Include="src\Offsets\OffsetLoader.hpp" />
+    <ClInclude Include="src\Offsets\Offsets.hpp" />
+    <ClInclude Include="src\render\render.h" />
+    <ClInclude Include="src\sdk\math\math.h" />
+    <ClInclude Include="src\runtime_paths.hpp" />
+    <ClInclude Include="src\features\license\license.h" />
+    <ClInclude Include="src\features\license\license_ui.h" />
+    <ClInclude Include="src\settings.h" />
+    <ClInclude Include="src\ui\IconFont.h" />
+    <ClInclude Include="src\ui\ref_fonts.hpp" />
+    <ClInclude Include="src\ui\ui.hpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="res\resource.rc" />
+    <Manifest Include="res\app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <MASM Include="src\memory\indirect.asm" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="ext\Clipper2Lib\src\clipper.engine.cpp" />
+    <ClCompile Include="ext\Clipper2Lib\src\clipper.offset.cpp" />
+    <ClCompile Include="ext\Clipper2Lib\src\clipper.rectclip.cpp" />
+    <ClCompile Include="ext\imgui\backends\imgui_impl_dx11.cpp" />
+    <ClCompile Include="ext\imgui\backends\imgui_impl_win32.cpp" />
+    <ClCompile Include="ext\imgui\imgui.cpp" />
+    <ClCompile Include="ext\imgui\imgui_draw.cpp" />
+    <ClCompile Include="ext\imgui\imgui_tables.cpp" />
+    <ClCompile Include="ext\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="ext\imgui\misc\imgui_freetype.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="src\cache\bodyparts\bodyparts.cpp" />
+    <ClCompile Include="src\cache\cache.cpp" />
+    <ClCompile Include="src\cache\custom_entities\custom_entities.cpp" />
+    <ClCompile Include="src\features\aimbot\aimbot.cpp" />
+    <ClCompile Include="src\features\avatarmanager\avatarmanager.cpp" />
+    <ClCompile Include="src\features\config\config.cpp" />
+    <ClCompile Include="src\features\console\console.cpp" />
+    <ClCompile Include="src\features\esp\esp.cpp" />
+    <ClCompile Include="src\features\esp\esp_preview.cpp" />
+    <ClCompile Include="src\features\esp\tung_tung_sahur_model.cpp" />
+    <ClCompile Include="src\features\esp\parser\meshparser.cpp" />
+    <ClCompile Include="src\features\exploits\animchanger\animchanger.cpp" />
+    <ClCompile Include="src\features\exploits\antiafk\antiafk.cpp" />
+    <ClCompile Include="src\features\exploits\client\fpscaps.cpp" />
+    <ClCompile Include="src\features\exploits\displayfps\displayfps.cpp" />
+    <ClCompile Include="src\features\exploits\freezeplayer\freezeplayer.cpp" />
+    <ClCompile Include="src\features\exploits\headless\headless.cpp" />
+    <ClCompile Include="src\features\exploits\korblox\korblox.cpp" />
+    <ClCompile Include="src\features\explorer\explorer.cpp" />
+    <ClCompile Include="src\features\explorer\texture\explorer_textures.cpp" />
+    <ClCompile Include="src\features\highlight_chams\highlight_chams.cpp" />
+    <ClCompile Include="src\features\keybind\keybind.cpp" />
+    <ClCompile Include="src\features\license\license.cpp" />
+    <ClCompile Include="src\features\license\license_ui.cpp" />
+    <ClCompile Include="src\features\lighting\ambient\ambient.cpp" />
+    <ClCompile Include="src\features\lighting\clocktime\clocktime.cpp" />
+    <ClCompile Include="src\features\lighting\exposure\exposure.cpp" />
+    <ClCompile Include="src\features\lighting\fog\fog.cpp" />
+    <ClCompile Include="src\features\lighting\lightning\lightning.cpp" />
+    <ClCompile Include="src\features\lighting\shadows\shadows.cpp" />
+    <ClCompile Include="src\features\lighting\skybox\skybox.cpp" />
+    <ClCompile Include="src\features\lighting\skyshader\skyshader.cpp" />
+    <ClCompile Include="src\features\movement\bhop\bhop.cpp" />
+    <ClCompile Include="src\features\movement\fly\fly.cpp" />
+    <ClCompile Include="src\features\movement\freecam\freecam.cpp" />
+    <ClCompile Include="src\features\movement\gravity\gravity.cpp" />
+    <ClCompile Include="src\features\movement\jump\jump.cpp" />
+    <ClCompile Include="src\features\movement\movement.cpp" />
+    <ClCompile Include="src\features\movement\speed\speed.cpp" />
+    <ClCompile Include="src\features\movement\tickrate\tickrate.cpp" />
+    <ClCompile Include="src\features\namespoof\namespoof.cpp" />
+    <ClCompile Include="src\features\native_chams\NativeChams.cpp" />
+    <ClCompile Include="src\features\radar\radar.cpp" />
+    <ClCompile Include="src\features\rage\autokill\autokill.cpp" />
+    <ClCompile Include="src\features\rage\infiniteshot\infiniteshot.cpp" />
+    <ClCompile Include="src\features\rage\desync\desync.cpp" />
+    <ClCompile Include="src\features\rage\fling\fling.cpp" />
+    <ClCompile Include="src\features\rage\hbe\hitbox_expander.cpp" />
+    <ClCompile Include="src\features\rage\hipheight\hipheight.cpp" />
+    <ClCompile Include="src\features\rage\hitsound\hitsounds.cpp" />
+    <ClCompile Include="src\features\rage\hittracers\hittracers.cpp" />
+    <ClCompile Include="src\features\rage\magicbullet\magicbullet.cpp" />
+    <ClCompile Include="src\features\rage\noclip\noclip.cpp" />
+    <ClCompile Include="src\features\rage\orbit\orbit.cpp" />
+    <ClCompile Include="src\features\rage\rapidfire\rapidfire.cpp" />
+    <ClCompile Include="src\features\rage\spin360\spin360.cpp" />
+    <ClCompile Include="src\features\silentaim\raycast_silent.cpp" />
+    <ClCompile Include="src\features\silentaim\silentaim.cpp" />
+    <ClCompile Include="src\features\skinchanger\skinchanger.cpp" />
+    <ClCompile Include="src\features\spotify\Lyrics.cpp" />
+    <ClCompile Include="src\features\spotify\glue\menu_spotify.cpp">
+      <ObjectFileName>$(IntDir)glue_menu_spotify.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="src\features\spotify\glue\render_spotify.cpp" />
+    <ClCompile Include="src\features\spotify\spotify.cpp" />
+    <ClCompile Include="src\features\triggerbot\triggerbot.cpp" />
+    <ClCompile Include="src\game\game.cpp" />
+    <ClCompile Include="src\game\rescan\rescan.cpp" />
+    <ClCompile Include="src\gamesupport\LumberTycoon2\lt2.cpp" />
+    <ClCompile Include="src\gamesupport\gamesupport.cpp" />
+    <ClCompile Include="src\lazyui\blur.cpp" />
+    <ClCompile Include="src\lazyui\image.cpp" />
+    <ClCompile Include="src\lazyui\lazyui_stubs.cpp" />
+    <ClCompile Include="src\lazyui\runtime.cpp" />
+    <ClCompile Include="src\memory\memory.cpp" />
+    <ClCompile Include="src\render\3d\main_api.cpp" />
+    <ClCompile Include="src\render\3d\parsers\mtl_parser.cpp" />
+    <ClCompile Include="src\render\3d\parsers\obj_parser.cpp" />
+    <ClCompile Include="src\render\3d\texture\texture_cache.cpp" />
+    <ClCompile Include="src\render\render.cpp" />
+    <ClCompile Include="src\render\textures\texture.cpp" />
+    <ClCompile Include="src\sdk\sdk.cpp" />
+    <ClCompile Include="src\stb_image_impl.cpp" />
+    <ClCompile Include="src\ui\assets.cpp" />
+    <ClCompile Include="src\ui\fonts.cpp" />
+    <ClCompile Include="src\ui\ref_fonts.cpp" />
+    <ClCompile Include="src\ui\IconFont.cpp" />
+    <ClCompile Include="src\ui\pages.cpp" />
+    <ClCompile Include="src\ui\ui.cpp" />
+    <ClCompile Include="src\wallcheck\wallcheck.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
+  </ImportGroup>
+</Project>

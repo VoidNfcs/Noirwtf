@@ -1,0 +1,21 @@
+# Visual Studio user state / build output
+/.vs/
+/build/
+/dist/
+/x64/
+*.obj
+*.pdb
+*.ilk
+*.iobj
+*.ipdb
+*.tlog
+*.vcxproj.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+
+# OS files
+.DS_Store
+Thumbs.db

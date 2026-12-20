@@ -1,0 +1,25 @@
+# Files the Vercel build never needs. Used by `npx vercel` (CLI uploads);
+# Git-based deploys are already filtered by .gitignore.
+
+# dependencies / build output
+node_modules
+.next
+.next-internal
+coverage
+
+# local-only state (SQLite leftovers + env files)
+data
+.env
+.env.*
+!.env.example
+
+# dev & test tooling (not imported at runtime)
+test
+scripts
+admin-check.mjs
+eslint.config.mjs
+AGENTS.md
+
+# screenshots and the mod archive (noir.zip is hosted off-site)
+*.png
+*.zip

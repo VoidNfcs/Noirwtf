@@ -1,0 +1,29 @@
+{
+  "name": "noir-license-server",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Serial-key licensing API for noir.wtf (Next.js + NeonDB PostgreSQL)",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "keygen": "node --env-file-if-exists=.env scripts/keygen.js",
+    "test": "node --env-file-if-exists=.env test/smoke.mjs",
+    "admin-check": "node --env-file-if-exists=.env admin-check.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.1",
+    "pg": "^8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "playwright": "^1.66.0",
+    "tailwindcss": "4.3.3"
+  }
+}
