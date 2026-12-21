@@ -113,6 +113,18 @@ namespace OffsetLoader {
                 O(AnimationTrack, Looped) O(AnimationTrack, Speed) O(AnimationTrack, TimePosition)
                 END
                 SEC(Animator) O(Animator, ActiveAnimations) END
+                SEC(Attribute) O(Attribute, Key) O(Attribute, Size) O(Attribute, TypeDesc) O(Attribute, Value) END
+                SEC(AttributeContainer)
+                O(AttributeContainer, BitsetStartWord) O(AttributeContainer, BitsetWords)
+                O(AttributeContainer, EntryStride) O(AttributeContainer, FlatCount)
+                O(AttributeContainer, FlatEntries) O(AttributeContainer, MapBuckets)
+                O(AttributeContainer, MapCapacity) O(AttributeContainer, MapCapacityLog2)
+                O(AttributeContainer, MapEntries) O(AttributeContainer, Mode)
+                END
+                SEC(AttributeEntry)
+                O(AttributeEntry, Name) O(AttributeEntry, Type)
+                O(AttributeEntry, ValueStorage) O(AttributeEntry, ValueVTable)
+                END
                 SEC(Atmosphere)
                 O(Atmosphere, Color) O(Atmosphere, Decay) O(Atmosphere, Density)
                 O(Atmosphere, Glare) O(Atmosphere, Haze) O(Atmosphere, Offset)
@@ -146,6 +158,11 @@ namespace OffsetLoader {
                 O(ColorCorrectionEffect, Enabled) O(ColorCorrectionEffect, TintColor)
                 END
                 SEC(ColorGradingEffect) O(ColorGradingEffect, Enabled) O(ColorGradingEffect, TonemapperPreset) END
+                SEC(ComponentMap)
+                O(ComponentMap, ClassDescriptor) O(ComponentMap, Components)
+                O(ComponentMap, EntryId) O(ComponentMap, EntryStride)
+                O(ComponentMap, SmallEnd) O(ComponentMap, SmallStart)
+                END
                 SEC(DataModel)
                 O(DataModel, CreatorId) O(DataModel, GameId) O(DataModel, GameLoaded) O(DataModel, JobId)
                 O(DataModel, PlaceId) O(DataModel, PlaceVersion) O(DataModel, PrimitiveCount)
@@ -190,8 +207,8 @@ namespace OffsetLoader {
                 END
                 SEC(Instance)
                 O(Instance, ChildrenEnd) O(Instance, ChildrenStart) O(Instance, ClassBase)
-                O(Instance, ClassDescriptor) O(Instance, ClassName) O(Instance, Name)
-                O(Instance, NameContainer) O(Instance, Parent) O(Instance, This)
+                O(Instance, ClassDescriptor) O(Instance, ClassName) O(Instance, ComponentMap)
+                O(Instance, Name) O(Instance, NameContainer) O(Instance, Parent) O(Instance, This)
                 END
                 SEC(LRUHolder) O(LRUHolder, MemEnforcedLRUCache) END
                 SEC(LRUNode) O(LRUNode, AssetID) O(LRUNode, CachedItem) O(LRUNode, Next) END

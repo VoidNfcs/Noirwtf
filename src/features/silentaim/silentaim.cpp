@@ -111,6 +111,8 @@ static bool is_silent_aim_active()
 	static keybind::keybind_t silentaim_kb{};
 	silentaim_kb.key = settings::silentaim::keybind;
 	silentaim_kb.mode = static_cast<keybind::activation_mode>(settings::silentaim::activation_mode);
+	if (silentaim_kb.key == 0)
+		return true;
 	return keybind::is_active(silentaim_kb);
 }
 
@@ -174,7 +176,13 @@ static bool is_custom_entity_knocked(const settings::custom_entities::custom_ent
 
 static bool is_valid_target(const cache::entity_t& entity, const cache::entity_t& local_player, bool ignore_friendly)
 {
+	if (cache::is_unavailable(local_player))
+		return false;
+
 	if (entity.instance.address == local_player.instance.address)
+		return false;
+
+	if (entity.parts.empty())
 		return false;
 
 	if (settings::silentaim::teamcheck && cache::is_same_team(entity, local_player))
@@ -191,7 +199,7 @@ static bool is_valid_target(const cache::entity_t& entity, const cache::entity_t
 	if (cache::is_dead_or_knocked(entity))
 		return false;
 
-	if (settings::silentaim::health_check_enabled && entity.health < settings::silentaim::min_health)
+	if (settings::silentaim::health_check_enabled && entity.health_known && entity.health < settings::silentaim::min_health)
 		return false;
 
 	if (settings::visuals::max_distance_enabled)
@@ -215,7 +223,7 @@ static bool is_valid_target(const cache::entity_t& entity, const cache::entity_t
 		}
 	}
 
-	if (ignore_friendly)
+	if (ignore_friendly && cache::is_same_team(entity, local_player))
 		return false;
 
 	return true;
@@ -408,6 +416,9 @@ static cache::entity_t get_closest_to_mouse()
 		entities_snapshot = cache::cached_players;
 		local_player_snapshot = cache::cached_local_player;
 	}
+
+	if (cache::is_unavailable(local_player_snapshot))
+		return cache::entity_t{};
 
 	cache::entity_t best_target{};
 	float best_distance = FLT_MAX;
@@ -787,6 +798,23 @@ static void targeting_thread()
 			}
 
 			continue;
+		}
+
+		// Do not acquire or keep a silent-aim target while the local player is
+		// dead/spectating; shots are impossible in that state anyway.
+		{
+			cache::entity_t local_state{};
+			{
+				std::lock_guard<std::mutex> lock(cache::mtx);
+				local_state = cache::cached_local_player;
+			}
+			if (cache::is_unavailable(local_state))
+			{
+				silentaim::state.data_ready = false;
+				silentaim::state.target = cache::entity_t{};
+				silentaim::state.target_world_pos = math::vector3{};
+				continue;
+			}
 		}
 
 		const bool ignore_friendly = (settings::silentaim::priorities & (1 << 0)) != 0;

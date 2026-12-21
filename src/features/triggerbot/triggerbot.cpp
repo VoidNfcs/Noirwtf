@@ -243,7 +243,7 @@ static bool is_entity_visible_from_camera(
 	const math::vector2& dims,
 	bool require_on_screen)
 {
-	static const char* visibility_parts[] = { "Head", "HumanoidRootPart", "UpperTorso", "Torso" };
+	static const char* visibility_parts[] = { "Head", "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso" };
 
 	for (const char* name : visibility_parts)
 	{
@@ -417,6 +417,13 @@ static void triggerbot_tick(
 		local_snapshot = cache::cached_local_player;
 	}
 
+	if (cache::is_unavailable(local_snapshot))
+	{
+		mouse_fire_helper(source, false, 0, 0, 0);
+		triggerbot::has_target = false;
+		return;
+	}
+
 	const bool needs_visibility = use_wallcheck || use_visible_check;
 	math::vector3 camera_pos{};
 	bool has_camera = false;
@@ -444,7 +451,7 @@ static void triggerbot_tick(
 		if (cache::is_dead_or_knocked(entity))
 			continue;
 
-		if (use_healthcheck && entity.health < min_health)
+		if (use_healthcheck && entity.health_known && entity.health < min_health)
 			continue;
 
 		if (max_dist_enabled && local_snapshot.instance.address != 0)

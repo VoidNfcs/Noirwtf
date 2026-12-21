@@ -18,7 +18,46 @@
 #include <mutex>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <runtime_paths.hpp>
 #include <wallcheck/wallcheck.h>
+
+static void aimbot_log(const char* message)
+{
+	const std::string path = runtime_paths::LogFilePath("aimbot.log");
+	if (path.empty())
+		return;
+
+	FILE* file = nullptr;
+	if (fopen_s(&file, path.c_str(), "a") != 0 || file == nullptr)
+		return;
+
+	fprintf(file, "%s\n", message);
+	fclose(file);
+}
+
+struct aimbot_scan_diag_t
+{
+	int candidates{ 0 };
+	int skip_empty_parts{ 0 };
+	int skip_self{ 0 };
+	int skip_team{ 0 };
+	int skip_whitelist{ 0 };
+	int skip_katana{ 0 };
+	int skip_playerlist{ 0 };
+	int skip_dead{ 0 };
+	int skip_health{ 0 };
+	int skip_maxdist{ 0 };
+	int skip_worlddist{ 0 };
+	int skip_visible{ 0 };
+	int skip_target_part{ 0 };
+	int skip_fov{ 0 };
+	int skip_w2s{ 0 };
+	int accepted{ 0 };
+};
+
+static aimbot_scan_diag_t g_scan_diag;
 
 // Camera aimbot smooth-state reset: set to true when keybind releases or target dies
 // so the thread_local state reseeds from the real camera angle on next frame.
@@ -242,6 +281,49 @@ static float get_distance_from_center(const math::vector2& point, const math::ve
 	return std::sqrtf(dx * dx + dy * dy);
 }
 
+static bool get_part_world_position(const cache::entity_t& entity, const char* part_name, math::vector3& out_pos)
+{
+	auto it = entity.parts.find(part_name);
+	if (it == entity.parts.end() || !it->second.address)
+		return false;
+
+	try
+	{
+		rbx::part_t part{ it->second };
+		rbx::primitive_t prim = part.get_primitive();
+		if (!prim.address)
+			return false;
+
+		math::vector3 pos = prim.get_position();
+		if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
+			return false;
+		if (pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f)
+			return false;
+
+		out_pos = pos;
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+static bool get_head_with_fallback_position(const cache::entity_t& entity, math::vector3& out_pos)
+{
+	if (get_part_world_position(entity, "Head", out_pos))
+		return true;
+
+	static const char* fallback_parts[] = { "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso" };
+	for (const char* name : fallback_parts)
+	{
+		if (get_part_world_position(entity, name, out_pos))
+			return true;
+	}
+
+	return false;
+}
+
 static bool get_target_point_for_entity
 (
 	const cache::entity_t& entity,
@@ -250,9 +332,13 @@ static bool get_target_point_for_entity
 	float fov,
 	float& out_distance,
 	math::vector2& out_screen,
-	bool fov_from_center = false   // true for silent aim: FOV measured from screen center, not cursor
+	bool fov_from_center = false,  // true for silent aim: FOV measured from screen center, not cursor
+	int* fail_reason = nullptr
 )
 {
+	if (fail_reason)
+		*fail_reason = 0;
+
 	math::vector2 cursor_pos;
 	if (fov_from_center)
 	{
@@ -272,6 +358,8 @@ static bool get_target_point_for_entity
 
 	float best_distance = FLT_MAX;
 	bool found = false;
+	// 1 = missing part/position, 2 = world_to_screen failed, 3 = outside FOV
+	int last_fail = 1;
 
 	auto try_part = [&](const char* name)
 		{
@@ -322,6 +410,7 @@ static bool get_target_point_for_entity
 
 			if (!game::visengine.world_to_screen(pos_3d, pos_2d, dims, view))
 			{
+				last_fail = 2;
 				return;
 			}
 
@@ -329,6 +418,7 @@ static bool get_target_point_for_entity
 
 			if (settings::aimbot::use_fov && distance > fov)
 			{
+				last_fail = 3;
 				return;
 			}
 
@@ -337,6 +427,7 @@ static bool get_target_point_for_entity
 				best_distance = distance;
 				out_screen = pos_2d;
 				found = true;
+				last_fail = 0;
 			}
 		};
 
@@ -351,6 +442,20 @@ static bool get_target_point_for_entity
 	case 1:
 		try_part("Head");
 		if (!found) try_part("head");
+		// BloxStrike's custom R15 rigs/ragdolls can be missing the Head part.
+		// Only when no usable Head projected (last_fail == 1: missing/invalid
+		// part, not w2s/FOV rejection) fall back to the torso chain.
+		if (!found && last_fail == 1)
+		{
+			static const char* head_fallback_parts[] = {
+				"HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso"
+			};
+			for (const char* name : head_fallback_parts)
+			{
+				try_part(name);
+				if (found) break;
+			}
+		}
 		break;
 	case 2:
 		try_part("HumanoidRootPart");
@@ -418,6 +523,8 @@ static bool get_target_point_for_entity
 
 	if (!found)
 	{
+		if (fail_reason)
+			*fail_reason = last_fail;
 		return false;
 	}
 
@@ -665,8 +772,24 @@ static void camera_aimbot()
 	switch (target_part_to_use)
 	{
 	case 1:
+	{
 		found_part = bodyparts::get_part_position(aimbot::player, "Head", target_pos);
+		if (!found_part)
+		{
+			static const char* head_fallback_parts[] = {
+				"HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso"
+			};
+			for (const char* name : head_fallback_parts)
+			{
+				if (bodyparts::get_part_position(aimbot::player, name, target_pos))
+				{
+					found_part = true;
+					break;
+				}
+			}
+		}
 		break;
+	}
 	case 2:
 		found_part = bodyparts::get_part_position(aimbot::player, "HumanoidRootPart", target_pos);
 		break;
@@ -733,7 +856,22 @@ static void camera_aimbot()
 
 	math::vector3 camera_pos = memory->read<math::vector3>(camera + Offsets::Camera::Position);
 
+	// Only true custom-entity wrappers need target-position stabilization.
+	// UGC/CS-like player rigs also have no Humanoid, but they come from the
+	// player cache and must track live positions without extra lag.
 	bool is_custom_entity = (aimbot::player.humanoid.address == 0);
+	if (is_custom_entity)
+	{
+		std::lock_guard<std::mutex> lock(cache::mtx);
+		for (const auto& cached : cache::cached_players)
+		{
+			if (cached.instance.address == aimbot::player.instance.address)
+			{
+				is_custom_entity = false;
+				break;
+			}
+		}
+	}
 	if (is_custom_entity)
 	{
 		std::uint64_t entity_key = aimbot::player.instance.address;
@@ -1138,10 +1276,46 @@ static bool entity_holds_katana(const cache::entity_t& entity)
 	return lower.find("katana") != std::string::npos;
 }
 
+static bool is_entity_visible_to_camera(const cache::entity_t& entity, const math::vector3& camera_pos)
+{
+	if (camera_pos.x == 0.0f && camera_pos.y == 0.0f && camera_pos.z == 0.0f)
+		return false;
+
+	static const char* visibility_parts[] = { "Head", "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso" };
+
+	for (const char* part_name : visibility_parts)
+	{
+		auto it = entity.parts.find(part_name);
+		if (it == entity.parts.end() || !it->second.address)
+			continue;
+
+		try
+		{
+			rbx::part_t part{ it->second };
+			rbx::primitive_t prim = part.get_primitive();
+			if (!prim.address)
+				continue;
+
+			const math::vector3 pos = prim.get_position();
+			if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z))
+				continue;
+			if (pos.x == 0.0f && pos.y == 0.0f && pos.z == 0.0f)
+				continue;
+
+			if (wallcheck->is_visible(camera_pos, pos))
+				return true;
+		}
+		catch (...) {}
+	}
+
+	return false;
+}
+
 static cache::entity_t get_closest_player(const math::matrix4& view, const math::vector2& dims)
 {
 	cache::entity_t best_player{};
 	float closest = FLT_MAX;
+	g_scan_diag = aimbot_scan_diag_t{};
 
 	std::vector<cache::entity_t> entities_snapshot;
 	cache::entity_t local_player_snapshot;
@@ -1151,12 +1325,25 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 		local_player_snapshot = cache::cached_local_player;
 	}
 
+	// Do not scan/target anything while the local player is dead, knocked or
+	// in the post-death spectate camera.
+	if (cache::is_unavailable(local_player_snapshot))
+		return best_player;
+
 	// camera world position — read directly from Camera instance (same source as rest of aimbot)
 	// NOTE: game::visengine view matrix is a projection matrix, NOT a pure view matrix;
 	// decomposing camera world pos from it produces garbage. Read the position directly.
 	math::vector3 wc_cam_pos{};
 	if (game::camera != 0)
 		wc_cam_pos = memory->read<math::vector3>(game::camera + Offsets::Camera::Position);
+
+	// Throw away cached targets while the local player is dead or stuck in
+	// spectate mode: aimbot must not scan or lock onto anyone in that state.
+	if (cache::is_unavailable(local_player_snapshot))
+	{
+		g_scan_diag.skip_dead++;
+		return best_player;
+	}
 
 	for (cache::entity_t& entity : entities_snapshot)
 	{
@@ -1165,30 +1352,43 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 			continue;
 		}
 
+		g_scan_diag.candidates++;
+
+		if (entity.parts.empty())
+		{
+			g_scan_diag.skip_empty_parts++;
+			continue;
+		}
+
 		if (entity.instance.address == local_player_snapshot.instance.address)
 		{
+			g_scan_diag.skip_self++;
 			continue;
 		}
 
 		if (is_teammate(entity, local_player_snapshot))
 		{
+			g_scan_diag.skip_team++;
 			continue;
 		}
 
 		if (settings::rage::is_whitelisted(entity.name))
 		{
+			g_scan_diag.skip_whitelist++;
 			continue;
 		}
 
 		// Anti Katana: skip players holding the Katana so shots aren't fed into Deflect
 		if (settings::aimbot::anti_katana && entity_holds_katana(entity))
 		{
+			g_scan_diag.skip_katana++;
 			continue;
 		}
 
 		// Target filter: if a player is targeted, skip everyone else
 		if (settings::rage::playerlist::enabled && !settings::rage::playerlist::target_name.empty() && entity.name != settings::rage::playerlist::target_name)
 		{
+			g_scan_diag.skip_playerlist++;
 			continue;
 		}
 
@@ -1196,11 +1396,13 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 		// optional Knock Check / Health Check filters.
 		if (cache::is_dead_or_knocked(entity))
 		{
+			g_scan_diag.skip_dead++;
 			continue;
 		}
 
-		if (settings::aimbot::health_check_enabled && entity.health < settings::aimbot::min_health)
+		if (settings::aimbot::health_check_enabled && entity.health_known && entity.health < settings::aimbot::min_health)
 		{
+			g_scan_diag.skip_health++;
 			continue;
 		}
 
@@ -1208,7 +1410,10 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 		{
 			float dist = get_world_distance_to_entity(entity, local_player_snapshot);
 			if (dist > settings::visuals::max_distance)
+			{
+				g_scan_diag.skip_maxdist++;
 				continue;
+			}
 		}
 
 		if (local_player_snapshot.instance.address != 0)
@@ -1216,41 +1421,41 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 			float world_distance = get_world_distance_to_entity(entity, local_player_snapshot);
 			if (world_distance == FLT_MAX)
 			{
+				g_scan_diag.skip_worlddist++;
 				continue;
 			}
 		}
 
-		// visible check gate: skip enemies behind walls (wallbang overrides when silent aim is active)
+		// visible check gate: skip enemies fully obscured by map geometry
+		// (wallbang overrides when silent aim is active). Check every common
+		// body part so a visible head/torso is not rejected because the root
+		// part happens to be occluded (e.g. behind low cover).
+		// (local dead/spectating is handled before scanning)
 		if (settings::aimbot::visible_check && !settings::silentaim::wallbang_enabled)
 		{
-			auto wb_it = entity.parts.find("HumanoidRootPart");
-			if (wb_it == entity.parts.end() || !wb_it->second.address)
-				wb_it = entity.parts.find("Head");
-			if (wb_it != entity.parts.end() && wb_it->second.address)
+			if (!is_entity_visible_to_camera(entity, wc_cam_pos))
 			{
-				try
-				{
-					rbx::part_t wb_part{ wb_it->second };
-					rbx::primitive_t wb_prim = wb_part.get_primitive();
-					if (wb_prim.address)
-					{
-						math::vector3 ep = wb_prim.get_position();
-						if (!wallcheck->is_visible(wc_cam_pos, ep))
-							continue;
-					}
-				}
-				catch (...) {}
+				g_scan_diag.skip_visible++;
+				continue;
 			}
 		}
 
 		float distance{};
 		math::vector2 target_screen{};
 		const bool sa_mode = (settings::aimbot::mode == 2);
-		if (!get_target_point_for_entity(entity, view, dims, settings::aimbot::fov, distance, target_screen, sa_mode))
+		int fail_reason = 0;
+		if (!get_target_point_for_entity(entity, view, dims, settings::aimbot::fov, distance, target_screen, sa_mode, &fail_reason))
 		{
+			if (fail_reason == 3)
+				g_scan_diag.skip_fov++;
+			else if (fail_reason == 2)
+				g_scan_diag.skip_w2s++;
+			else
+				g_scan_diag.skip_target_part++;
 			continue;
 		}
 
+		g_scan_diag.accepted++;
 		if (distance < closest)
 		{
 			closest = distance;
@@ -1405,7 +1610,7 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 					!settings::rage::is_whitelisted(entity.name) &&
 					!filtered_by_playerlist &&
 					!cache::is_dead_or_knocked(entity) &&
-					!(settings::aimbot::health_check_enabled && entity.health < settings::aimbot::min_health) &&
+					!(settings::aimbot::health_check_enabled && entity.health_known && entity.health < settings::aimbot::min_health) &&
 					!(settings::aimbot::anti_katana && entity_holds_katana(entity)) &&
 					get_target_point_for_entity(entity, view, dims, settings::aimbot::fov, last_distance, last_screen, settings::aimbot::mode == 2))
 				{
@@ -1446,12 +1651,20 @@ static cache::entity_t get_closest_player(const math::matrix4& view, const math:
 
 static bool is_target_valid(const cache::entity_t& entity)
 {
+	if (cache::is_unavailable(cache::cached_local_player))
+		return false;
+
 	if (entity.instance.address == 0)
 	{
 		return false;
 	}
 
 	if (entity.instance.address == cache::cached_local_player.instance.address)
+	{
+		return false;
+	}
+
+	if (entity.parts.empty())
 	{
 		return false;
 	}
@@ -1476,7 +1689,7 @@ static bool is_target_valid(const cache::entity_t& entity)
 		return false;
 	}
 
-	if (settings::aimbot::health_check_enabled && entity.health < settings::aimbot::min_health)
+	if (settings::aimbot::health_check_enabled && entity.health_known && entity.health < settings::aimbot::min_health)
 	{
 		return false;
 	}
@@ -1499,8 +1712,17 @@ void aimbot::run()
 	aimbot_kb.key = settings::aimbot::keybind;
 	aimbot_kb.mode = static_cast<keybind::activation_mode>(settings::aimbot::activation_mode);
 
+	static auto last_log = std::chrono::steady_clock::time_point{};
+	char log_buffer[768];
+
 	for (;;)
 	{
+		const auto now = std::chrono::steady_clock::now();
+		const bool should_log = runtime_paths::LogsEnabled() &&
+			(last_log.time_since_epoch().count() == 0 || now - last_log >= std::chrono::milliseconds(1000));
+		if (should_log)
+			last_log = now;
+
 		if (!settings::aimbot::enabled)
 		{
 			aimbot::sticky_target = cache::entity_t{};
@@ -1514,6 +1736,12 @@ void aimbot::run()
 				s_cam_scriptable_set = false;
 				s_cam_orig_type = -1;
 			}
+			if (should_log)
+			{
+				snprintf(log_buffer, sizeof(log_buffer), "enabled=0 active=0 key=%d mode=%d teamcheck=%d",
+					settings::aimbot::keybind, settings::aimbot::mode, settings::aimbot::teamcheck ? 1 : 0);
+				aimbot_log(log_buffer);
+			}
 			Sleep(1);
 			continue;
 		}
@@ -1521,7 +1749,7 @@ void aimbot::run()
 		aimbot_kb.key = settings::aimbot::keybind;
 		aimbot_kb.mode = static_cast<keybind::activation_mode>(settings::aimbot::activation_mode);
 
-		if (!keybind::is_active(aimbot_kb))
+		if (aimbot_kb.key != 0 && !keybind::is_active(aimbot_kb))
 		{
 			// Signal camera_aimbot to reseed its smooth state — prevents the
 			// unnatural angle jump when the keybind is pressed again.
@@ -1559,8 +1787,53 @@ void aimbot::run()
 				s_cam_orig_type = -1;
 			}
 
+			if (should_log)
+			{
+				snprintf(log_buffer, sizeof(log_buffer),
+					"enabled=1 active=0 key=%d mode=%d teamcheck=%d target=-",
+					settings::aimbot::keybind, settings::aimbot::mode, settings::aimbot::teamcheck ? 1 : 0);
+				aimbot_log(log_buffer);
+			}
+
 			Sleep(1);
 			continue;
+		}
+
+		// Local player dead/spectating: do not set Scriptable camera, scan
+		// targets, or keep a stale sticky target while waiting to respawn.
+		{
+			cache::entity_t local_state{};
+			{
+				std::lock_guard<std::mutex> lock(cache::mtx);
+				local_state = cache::cached_local_player;
+			}
+			if (cache::is_unavailable(local_state))
+			{
+				if (settings::aimbot::mode == 1)
+					g_cam_reset = true;
+				aimbot::sticky_target = cache::entity_t{};
+				aimbot::player = cache::entity_t{};
+				aimbot::last_target = cache::entity_t{};
+				if (settings::aimbot::mode == 1 && s_cam_scriptable_set && game::camera != 0) {
+					try {
+						memory->write<int>(game::camera + Offsets::Camera::CameraType,
+							s_cam_orig_type != -1 ? s_cam_orig_type : 0);
+					}
+					catch (...) {}
+					s_cam_scriptable_set = false;
+					s_cam_orig_type = -1;
+				}
+				if (should_log)
+				{
+					snprintf(log_buffer, sizeof(log_buffer),
+						"enabled=1 active=1 key=%d mode=%d teamcheck=%d target=- local_dead=%d local_spectating=%d",
+						settings::aimbot::keybind, settings::aimbot::mode, settings::aimbot::teamcheck ? 1 : 0,
+						cache::is_dead_or_knocked(local_state) ? 1 : 0, local_state.spectating ? 1 : 0);
+					aimbot_log(log_buffer);
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+				continue;
+			}
 		}
 
 		// Camera mode: set CameraType=Scriptable once on activation so Roblox's
@@ -1662,7 +1935,7 @@ void aimbot::run()
 			bool sticky_valid = false;
 			if (target_found)
 			{
-				if (refreshed_target.humanoid.address == 0 || is_target_valid(refreshed_target))
+				if (is_target_valid(refreshed_target))
 				{
 					player = refreshed_target;
 					aimbot::sticky_target = refreshed_target;
@@ -1692,12 +1965,51 @@ void aimbot::run()
 			aimbot::player = cache::entity_t{};
 			aimbot::sticky_target = cache::entity_t{};
 			aimbot::last_target = cache::entity_t{};
+			if (should_log)
+			{
+				POINT cursor{};
+				GetCursorPos(&cursor);
+				snprintf(log_buffer, sizeof(log_buffer),
+					"enabled=1 active=1 key=%d mode=%d teamcheck=%d target=- use_fov=%d fov=%.0f vis_chk=%d cursor=%ld,%ld center=%.0f,%.0f cand=%d empty=%d self=%d team=%d dead=%d health=%d dist=%d world=%d vis=%d tp=%d fov_skip=%d w2s=%d acc=%d",
+					settings::aimbot::keybind, settings::aimbot::mode, settings::aimbot::teamcheck ? 1 : 0,
+					settings::aimbot::use_fov ? 1 : 0, settings::aimbot::fov,
+					settings::aimbot::visible_check ? 1 : 0,
+					cursor.x, cursor.y,
+					game::window_offset_x + dims.x * 0.5f, game::window_offset_y + dims.y * 0.5f,
+					g_scan_diag.candidates, g_scan_diag.skip_empty_parts, g_scan_diag.skip_self,
+					g_scan_diag.skip_team, g_scan_diag.skip_dead, g_scan_diag.skip_health,
+					g_scan_diag.skip_maxdist, g_scan_diag.skip_worlddist, g_scan_diag.skip_visible,
+					g_scan_diag.skip_target_part, g_scan_diag.skip_fov, g_scan_diag.skip_w2s,
+					g_scan_diag.accepted);
+				aimbot_log(log_buffer);
+			}
 			Sleep(1);
 			continue;
 		}
 
 		aimbot::player = player;
 		aimbot::last_target = player;
+
+		if (should_log)
+		{
+			cache::entity_t local_snapshot;
+			{
+				std::lock_guard<std::mutex> lock(cache::mtx);
+				local_snapshot = cache::cached_local_player;
+			}
+			snprintf(log_buffer, sizeof(log_buffer),
+				"enabled=1 active=1 key=%d mode=%d teamcheck=%d target=%s target_team=%llu target_team_name=%s local_team=%llu same_team=%d target_health=%.0f use_fov=%d fov=%.0f visible_check=%d",
+				settings::aimbot::keybind, settings::aimbot::mode, settings::aimbot::teamcheck ? 1 : 0,
+				player.name.empty() ? "-" : player.name.c_str(),
+				static_cast<unsigned long long>(player.team),
+				player.team_name.empty() ? "-" : player.team_name.c_str(),
+				static_cast<unsigned long long>(local_snapshot.team),
+				cache::is_same_team(player, local_snapshot) ? 1 : 0,
+				player.health,
+				settings::aimbot::use_fov ? 1 : 0, static_cast<double>(settings::aimbot::fov),
+				settings::aimbot::visible_check ? 1 : 0);
+			aimbot_log(log_buffer);
+		}
 
 		// Safety net: never keep aiming at a knocked/dead/downed target in any mode.
 		// Cached fields are stable (no rapid toggle that would thrash g_cam_reset).

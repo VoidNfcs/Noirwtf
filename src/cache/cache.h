@@ -42,6 +42,9 @@ namespace cache
 		std::unordered_map<std::string, rbx::part_t> parts;
 
 		std::uint64_t team{ 0 };
+		// Human-readable team value from the game's attribute system
+		// (e.g. BloxStrike Player/Model attribute "Team").
+		std::string team_name;
 		// Explicit teammate signal for entities that have no native Player.Team
 		// (for example, NPC/bot rigs carrying the game's FriendMarker BillboardGui).
 		bool teammate_hint{ false };
@@ -49,6 +52,13 @@ namespace cache
 		bool has_team_color{ false };
 		float health{ 0.0f };
 		float max_health{ 0.0f };
+		// True when health came from a real source (Humanoid or game attribute).
+		bool health_known{ false };
+		// Explicit dead flag (e.g. BloxStrike "Dead" attribute).
+		bool dead{ false };
+		// True while the player is in spectate mode (e.g. BloxStrike
+		// "IsSpectating" attribute after dying). No aim/fire while spectating.
+		bool spectating{ false };
 		// BodyEffects.K.O BoolValue (e.g. Rivals) or equivalent knock-out flag.
 		bool knocked{ false };
 
@@ -68,21 +78,33 @@ namespace cache
 	// considered dead/knocked when their explicit knocked flag is set.
 	inline bool is_dead_or_knocked(const entity_t& entity)
 	{
-		if (entity.knocked)
+		if (entity.dead || entity.knocked)
 			return true;
 		if (entity.humanoid.address != 0 && entity.health <= 0.0f)
+			return true;
+		if (entity.health_known && entity.health <= 0.0f)
 			return true;
 		return false;
 	}
 
+	// True when the entity cannot fight: dead/knocked or stuck in the
+	// post-death spectate camera. Used to stop aimbot/silentaim/triggerbot
+	// from scanning or aiming while the local player is down.
+	inline bool is_unavailable(const entity_t& entity)
+	{
+		return entity.spectating || is_dead_or_knocked(entity);
+	}
+
 	// True when the entity is on the same team as local_player. Covers native
-	// Player.Team pointers as well as explicit teammate hints (e.g. bot rigs
-	// marked with the game's FriendMarker BillboardGui).
+	// Player.Team pointers, game attribute teams (e.g. BloxStrike "Team"), and
+	// explicit teammate hints (e.g. bot rigs marked with FriendMarker).
 	inline bool is_same_team(const entity_t& entity, const entity_t& local_player)
 	{
+		if (entity.team != 0 && local_player.team != 0)
+			return entity.team == local_player.team;
 		if (entity.teammate_hint)
 			return true;
-		return entity.team != 0 && local_player.team != 0 && entity.team == local_player.team;
+		return false;
 	}
 
 	void run();

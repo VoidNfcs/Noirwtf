@@ -2924,7 +2924,7 @@ namespace ui {
                         float min_dsq = 1e18f;
                         for (const auto& ent : snap) {
                             if (ent.instance.address == loc_snap.instance.address) continue;
-                            if (ent.knocked || ent.health <= 0.0f) continue;
+                            if (cache::is_dead_or_knocked(ent)) continue;
                             auto hit = ent.parts.find("HumanoidRootPart");
                             if (hit == ent.parts.end() || !hit->second.address) continue;
                             try {

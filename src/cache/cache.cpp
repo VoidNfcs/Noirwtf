@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cfloat>
+#include <cstring>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <unordered_set>
 #include <game/game.h>
@@ -142,9 +144,384 @@ namespace
 		return false;
 	}
 
+	// Containers that hold character models for reasons unrelated to teams
+	// (generic character buckets, PVS culling, death/ragdoll pools, ...).
+	bool is_generic_character_container_name(const std::string& name)
+	{
+		std::string lower;
+		lower.reserve(name.size());
+		for (unsigned char c : name)
+			lower.push_back(static_cast<char>(std::tolower(c)));
+
+		static const char* const keywords[] = {
+			"character", "player", "pvs", "cull", "dead", "ragdoll", "spectator", "loading"
+		};
+		for (const char* keyword : keywords)
+		{
+			if (lower.find(keyword) != std::string::npos)
+				return true;
+		}
+		return false;
+	}
+
+	// Returns true when parent_addr looks like a team folder under Workspace
+	// (e.g. Workspace.Red / Workspace.Blue) rather than a generic container such
+	// as Workspace.Characters or ReplicatedStorage._PVS_CulledCharacters.
+	bool is_workspace_team_folder(std::uint64_t parent_addr, std::uint64_t workspace_addr, std::uint64_t players_addr)
+	{
+		if (parent_addr == 0 || parent_addr == 0xFFFFFFFFFFFFFFFFULL)
+			return false;
+		if (workspace_addr == 0 || parent_addr == workspace_addr || parent_addr == players_addr)
+			return false;
+
+		try
+		{
+			rbx::instance_t parent{ parent_addr };
+			if (is_generic_character_container_name(parent.get_name()))
+				return false;
+
+			std::uint64_t current = parent_addr;
+			for (int depth = 0; depth < 8; ++depth)
+			{
+				std::uint64_t up = memory->read<std::uint64_t>(current + Offsets::Instance::Parent);
+				if (up == workspace_addr)
+					return true;
+				if (up == 0 || up == 0xFFFFFFFFFFFFFFFFULL || up == current)
+					return false;
+				current = up;
+			}
+		}
+		catch (...) {}
+
+		return false;
+	}
+
+	// UGC/CS-like rigs may have R15 body parts without a Humanoid child.
+	// Infer the rig layout from the parts we actually captured.
+	std::uint8_t infer_rig_type_from_parts(const std::unordered_map<std::string, rbx::part_t>& parts)
+	{
+		if (parts.find("UpperTorso") != parts.end() &&
+			parts.find("LowerTorso") != parts.end())
+			return 1;
+		return 0;
+	}
+
+	// ------------------------------------------------------------------
+	// Roblox instance attributes (ComponentMap component id 9)
+	// ------------------------------------------------------------------
+	constexpr std::uint32_t kAttributeComponentId = 9;
+
+	std::uint64_t team_name_to_id(const std::string& name)
+	{
+		if (iequals_ascii(name, "Terrorists"))
+			return 1;
+		if (iequals_ascii(name, "Counter-Terrorists") || iequals_ascii(name, "CounterTerrorists"))
+			return 2;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for (unsigned char c : name)
+		{
+			hash ^= static_cast<std::uint64_t>(c);
+			hash *= 1099511628211ULL;
+		}
+		// Keep generic hashes clear of zero and the small well-known team IDs.
+		return hash | 0x8000000000000000ULL;
+	}
+
+	std::uint64_t read_u64_le(const std::uint8_t* p, std::size_t offset = 0)
+	{
+		std::uint64_t v = 0;
+		std::memcpy(&v, p + offset, sizeof(v));
+		return v;
+	}
+
+	std::string read_c_string(std::uint64_t address, std::size_t max_len = 32)
+	{
+		if (!address)
+			return {};
+		char buffer[33]{};
+		memory->read_buffer(address, buffer, max_len);
+		buffer[max_len] = '\0';
+		return std::string(buffer);
+	}
+
+	enum attribute_slot_id : int
+	{
+		kAttrTeam = 0,
+		kAttrHealth,
+		kAttrMaxHealth,
+		kAttrDead,
+		kAttrSpectating,
+		kAttrCharacterType,
+		kAttrSlotCount
+	};
+
+	struct entity_attribute_data_t
+	{
+		bool has_team{ false };
+		std::string team;
+		bool has_health{ false };
+		double health{ 0.0 };
+		bool has_max_health{ false };
+		double max_health{ 0.0 };
+		bool has_dead{ false };
+		bool dead{ false };
+		bool has_spectating{ false };
+		bool spectating{ false };
+		bool has_character_type{ false };
+		std::string character_type;
+	};
+
+	struct attribute_slot_t
+	{
+		int index{ -1 };
+		std::uint64_t name_ptr{ 0 };
+		std::uint64_t type_ptr{ 0 };
+		std::uint8_t kind{ 0 }; // 1=string, 2=double, 3=float, 4=bool
+	};
+
+	struct attribute_layout_t
+	{
+		std::uint64_t container{ 0 };
+		std::uint64_t entries_ptr{ 0 };
+		std::uint32_t mode{ 0xFFFFFFFFu };
+		std::uint32_t count{ 0 };
+		attribute_slot_t slots[kAttrSlotCount]{};
+	};
+
+	std::unordered_map<std::uint64_t, attribute_layout_t> g_attribute_layouts;
+	std::uint64_t g_attribute_cache_datamodel = 0;
+
+	std::uint64_t find_attribute_container(std::uint64_t instance_addr)
+	{
+		if (!instance_addr)
+			return 0;
+		const std::uint64_t component_map = memory->read<std::uint64_t>(instance_addr + Offsets::Instance::ComponentMap);
+		if (component_map <= 0x10000)
+			return 0;
+		const std::uint64_t start = memory->read<std::uint64_t>(component_map + Offsets::ComponentMap::SmallStart);
+		const std::uint64_t end = memory->read<std::uint64_t>(component_map + Offsets::ComponentMap::SmallEnd);
+		const std::uint64_t stride = Offsets::ComponentMap::EntryStride;
+		if (!start || end <= start || !stride || ((end - start) % stride) != 0)
+			return 0;
+		const std::size_t count = static_cast<std::size_t>((end - start) / stride);
+		if (count == 0 || count > 512)
+			return 0;
+		std::vector<std::uint8_t> buffer(count * static_cast<std::size_t>(stride));
+		memory->read_buffer(start, buffer.data(), buffer.size());
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const std::uint8_t* entry = buffer.data() + i * static_cast<std::size_t>(stride);
+			const std::uint64_t component = read_u64_le(entry, 0);
+			const std::uint32_t id = static_cast<std::uint32_t>(
+				read_u64_le(entry, Offsets::ComponentMap::EntryId) & 0xFFFFu);
+			if (id == kAttributeComponentId && component > 0x10000)
+				return component;
+		}
+		return 0;
+	}
+
+	void read_entity_attributes(std::uint64_t instance_addr, entity_attribute_data_t& out)
+	{
+		out = entity_attribute_data_t{};
+		if (!instance_addr)
+			return;
+
+		const std::uint64_t datamodel = game::datamodel.address;
+		if (datamodel != g_attribute_cache_datamodel)
+		{
+			g_attribute_cache_datamodel = datamodel;
+			g_attribute_layouts.clear();
+		}
+
+		const std::uint64_t container = find_attribute_container(instance_addr);
+		if (!container)
+			return;
+
+		if (g_attribute_layouts.size() > 4096 && g_attribute_layouts.find(instance_addr) == g_attribute_layouts.end())
+			g_attribute_layouts.clear();
+
+		auto& layout = g_attribute_layouts[instance_addr];
+		if (layout.container != container)
+		{
+			layout = attribute_layout_t{};
+			layout.container = container;
+		}
+
+		const std::uint32_t mode = memory->read<std::uint32_t>(container + Offsets::AttributeContainer::Mode);
+		std::uint64_t entries = 0;
+		std::uint32_t count = 0;
+		if (mode == 0)
+		{
+			entries = memory->read<std::uint64_t>(container + Offsets::AttributeContainer::FlatEntries);
+			count = memory->read<std::uint32_t>(container + Offsets::AttributeContainer::FlatCount);
+		}
+		else if (mode == 1)
+		{
+			// Map-mode containers store the entry count at +0x8 and the flat
+			// entry array pointer at MapEntries (verified on live BloxStrike).
+			entries = memory->read<std::uint64_t>(container + Offsets::AttributeContainer::MapEntries);
+			count = memory->read<std::uint32_t>(container + 0x8);
+		}
+		else
+		{
+			return;
+		}
+
+		const std::size_t entry_size = Offsets::Attribute::Size;
+		if (!entry_size || entry_size > 256 || entries <= 0x10000 || count == 0 || count > 512)
+			return;
+
+		std::vector<std::uint8_t> buffer(static_cast<std::size_t>(count) * entry_size);
+		memory->read_buffer(entries, buffer.data(), buffer.size());
+
+		auto rescan = [&]()
+		{
+			for (auto& slot : layout.slots)
+				slot = attribute_slot_t{};
+			for (std::uint32_t i = 0; i < count; ++i)
+			{
+				const std::uint8_t* entry = buffer.data() + static_cast<std::size_t>(i) * entry_size;
+				const std::uint64_t name_ptr = read_u64_le(entry, Offsets::AttributeEntry::Name);
+				const std::uint64_t type_ptr = read_u64_le(entry, Offsets::AttributeEntry::Type);
+				if (name_ptr <= 0x10000 || type_ptr <= 0x10000)
+					continue;
+				const std::string attribute_name = memory->read_string(name_ptr);
+				if (attribute_name.empty() || attribute_name == "Unknown")
+					continue;
+				int slot_id = -1;
+				if (attribute_name == "Team") slot_id = kAttrTeam;
+				else if (attribute_name == "Health") slot_id = kAttrHealth;
+				else if (attribute_name == "MaxHealth") slot_id = kAttrMaxHealth;
+				else if (attribute_name == "Dead") slot_id = kAttrDead;
+				else if (attribute_name == "IsSpectating") slot_id = kAttrSpectating;
+				else if (attribute_name == "CharacterType") slot_id = kAttrCharacterType;
+				if (slot_id < 0)
+					continue;
+				const std::uint64_t type_name_ptr = memory->read<std::uint64_t>(type_ptr + 0x8);
+				const std::string type_name = read_c_string(type_name_ptr);
+				std::uint8_t kind = 0;
+				if (type_name == "string") kind = 1;
+				else if (type_name == "double") kind = 2;
+				else if (type_name == "float") kind = 3;
+				else if (type_name == "bool") kind = 4;
+				if (!kind)
+					continue;
+				attribute_slot_t& slot = layout.slots[slot_id];
+				slot.index = static_cast<int>(i);
+				slot.name_ptr = name_ptr;
+				slot.type_ptr = type_ptr;
+				slot.kind = kind;
+			}
+			layout.mode = mode;
+			layout.count = count;
+			layout.entries_ptr = entries;
+		};
+
+		const bool layout_changed = layout.mode != mode || layout.count != count || layout.entries_ptr != entries;
+		if (layout_changed)
+		{
+			rescan();
+		}
+		else
+		{
+			bool stale = false;
+			for (int i = 0; i < kAttrSlotCount; ++i)
+			{
+				const attribute_slot_t& slot = layout.slots[i];
+				if (slot.index < 0)
+				{
+					// A required slot may have been absent when the layout was
+					// cached (e.g. Team during round transitions). If it gets
+					// re-added while another attribute is removed, count/entries
+					// can stay identical, so detect the missing slot explicitly.
+					if (i == kAttrTeam || i == kAttrHealth ||
+						i == kAttrMaxHealth || i == kAttrDead)
+					{
+						stale = true;
+						break;
+					}
+					continue;
+				}
+				if (static_cast<std::uint32_t>(slot.index) >= count)
+				{
+					stale = true;
+					break;
+				}
+				const std::uint8_t* entry = buffer.data() + static_cast<std::size_t>(slot.index) * entry_size;
+				if (read_u64_le(entry, Offsets::AttributeEntry::Name) != slot.name_ptr ||
+					read_u64_le(entry, Offsets::AttributeEntry::Type) != slot.type_ptr)
+				{
+					stale = true;
+					break;
+				}
+			}
+			if (stale)
+				rescan();
+		}
+
+		auto slot_value_addr = [&](int slot_id) -> std::uint64_t
+		{
+			const attribute_slot_t& slot = layout.slots[slot_id];
+			if (slot.index < 0)
+				return 0;
+			return entries + static_cast<std::uint64_t>(slot.index) * entry_size + Offsets::AttributeEntry::ValueStorage;
+		};
+
+		auto read_string_slot = [&](int slot_id, std::string& value) -> bool
+		{
+			const attribute_slot_t& slot = layout.slots[slot_id];
+			const std::uint64_t addr = slot_value_addr(slot_id);
+			if (slot.kind != 1 || !addr)
+				return false;
+			std::string s = memory->read_string(addr);
+			if (s.empty() || s == "Unknown")
+				return false;
+			value = std::move(s);
+			return true;
+		};
+
+		auto read_number_slot = [&](int slot_id, double& value) -> bool
+		{
+			const attribute_slot_t& slot = layout.slots[slot_id];
+			const std::uint64_t addr = slot_value_addr(slot_id);
+			if (!addr)
+				return false;
+			double v = 0.0;
+			if (slot.kind == 2)
+				v = memory->read<double>(addr);
+			else if (slot.kind == 3)
+				v = static_cast<double>(memory->read<float>(addr));
+			else
+				return false;
+			if (!std::isfinite(v) || v < 0.0 || v > 10000000.0)
+				return false;
+			value = v;
+			return true;
+		};
+
+		auto read_bool_slot = [&](int slot_id, bool& value) -> bool
+		{
+			const attribute_slot_t& slot = layout.slots[slot_id];
+			const std::uint64_t addr = slot_value_addr(slot_id);
+			if (slot.kind != 4 || !addr)
+				return false;
+			value = memory->read<std::uint8_t>(addr) != 0;
+			return true;
+		};
+
+		out.has_team = read_string_slot(kAttrTeam, out.team);
+		out.has_health = read_number_slot(kAttrHealth, out.health);
+		out.has_max_health = read_number_slot(kAttrMaxHealth, out.max_health);
+		out.has_dead = read_bool_slot(kAttrDead, out.dead);
+		out.has_spectating = read_bool_slot(kAttrSpectating, out.spectating);
+		out.has_character_type = read_string_slot(kAttrCharacterType, out.character_type);
+	}
+
 	void try_add_workspace_npc(
 		const rbx::instance_t& model,
 		const std::unordered_set<std::uint64_t>& player_models,
+		const std::unordered_set<std::string>& player_names,
 		std::unordered_set<std::uint64_t>& seen,
 		std::vector<cache::entity_t>& out)
 	{
@@ -155,6 +532,11 @@ namespace
 		{
 			if (model.get_class_name() != "Model")
 				return;
+
+			entity_attribute_data_t attributes;
+			read_entity_attributes(model.address, attributes);
+			const bool has_character_attributes =
+				attributes.has_character_type || attributes.has_team || attributes.has_health || attributes.has_dead;
 
 			rbx::instance_t humanoid{};
 			rbx::instance_t body_effects{};
@@ -197,7 +579,11 @@ namespace
 				}
 			}
 
-			if (humanoid.address == 0 || parts.empty())
+			if (parts.empty())
+				return;
+			// UGC/CS-like rigs (e.g. BloxStrike) have no Humanoid child. Accept
+			// them when the game exposes character attributes (Team/Health/Dead).
+			if (humanoid.address == 0 && !has_character_attributes)
 				return;
 			if (parts.find("HumanoidRootPart") == parts.end() &&
 				parts.find("Head") == parts.end() &&
@@ -210,11 +596,44 @@ namespace
 			entity.name = model.get_name();
 			if (entity.name.empty() || entity.name == "unknown")
 				return;
+			if (entity.name.rfind("__", 0) == 0)
+				return;
+			// Skip a player's character model that is not linked through
+			// Player.ModelInstance yet (dead/loading) so it is not duplicated.
+			if (player_names.count(entity.name))
+				return;
 			entity.display_name = entity.name;
 			entity.humanoid = { humanoid.address };
-			entity.rig_type = entity.humanoid.get_rig_type();
-			entity.health = memory->read<float>(humanoid.address + Offsets::Humanoid::Health);
-			entity.max_health = memory->read<float>(humanoid.address + Offsets::Humanoid::MaxHealth);
+			if (humanoid.address != 0)
+			{
+				entity.rig_type = entity.humanoid.get_rig_type();
+				entity.health = memory->read<float>(humanoid.address + Offsets::Humanoid::Health);
+				entity.max_health = memory->read<float>(humanoid.address + Offsets::Humanoid::MaxHealth);
+				entity.health_known = true;
+			}
+			if (entity.rig_type == 0 && infer_rig_type_from_parts(parts) == 1)
+				entity.rig_type = 1;
+			if (attributes.has_team)
+			{
+				entity.team = team_name_to_id(attributes.team);
+				entity.team_name = attributes.team;
+			}
+			if (humanoid.address == 0)
+			{
+				if (attributes.has_health)
+				{
+					entity.health = static_cast<float>(attributes.health);
+					entity.health_known = true;
+				}
+				if (attributes.has_max_health)
+					entity.max_health = static_cast<float>(attributes.max_health);
+			}
+			else if (entity.max_health <= 0.0f && attributes.has_max_health)
+			{
+				entity.max_health = static_cast<float>(attributes.max_health);
+			}
+			if (attributes.has_dead)
+				entity.dead = attributes.dead;
 			entity.knocked = body_effects_ko_active(body_effects);
 			entity.parts = std::move(parts);
 			entity.tool_name = std::move(tool_name);
@@ -231,6 +650,7 @@ namespace
 	void scan_workspace_npcs(
 		rbx::instance_t workspace,
 		const std::unordered_set<std::uint64_t>& player_models,
+		const std::unordered_set<std::string>& player_names,
 		std::vector<cache::entity_t>& out)
 	{
 		if (workspace.address == 0)
@@ -264,13 +684,14 @@ namespace
 				if (!model.address || player_models.count(model.address) || seen.count(model.address))
 					return;
 				scratch.clear();
-				try_add_workspace_npc(model, player_models, seen, scratch);
+				try_add_workspace_npc(model, player_models, player_names, seen, scratch);
 				if (!scratch.empty())
 					discovered.push_back(scratch.front().instance.address);
 			};
 
-			// NPC/bot rigs either sit directly under Workspace or inside a container
-			// folder such as Workspace.BotRigs / Workspace.NPCs.
+			// NPC/bot rigs either sit directly under Workspace, inside a container
+			// folder such as Workspace.BotRigs / Workspace.NPCs, or nested inside
+			// team folders under Workspace.Characters (BloxStrike).
 			std::vector<rbx::instance_t> children = workspace.get_children();
 			for (rbx::instance_t& child : children)
 			{
@@ -283,12 +704,26 @@ namespace
 					}
 					else if (cls == "Folder" && is_npc_container_name(child.get_name()))
 					{
-						std::vector<rbx::instance_t> folder_children = child.get_children();
-						for (rbx::instance_t& sub : folder_children)
+						std::function<void(const rbx::instance_t&, int)> discover_folder =
+							[&](const rbx::instance_t& folder, int depth)
 						{
-							if (sub.get_class_name() == "Model")
-								discover_model(sub);
-						}
+							if (depth > 2)
+								return;
+							std::vector<rbx::instance_t> folder_children = folder.get_children();
+							for (rbx::instance_t& sub : folder_children)
+							{
+								try
+								{
+									const std::string sub_cls = sub.get_class_name();
+									if (sub_cls == "Model")
+										discover_model(sub);
+									else if (sub_cls == "Folder")
+										discover_folder(sub, depth + 1);
+								}
+								catch (...) {}
+							}
+						};
+						discover_folder(child, 0);
 					}
 				}
 				catch (...)
@@ -304,7 +739,7 @@ namespace
 		{
 			if (!address || player_models.count(address))
 				continue;
-			try_add_workspace_npc(rbx::instance_t{ address }, player_models, seen, out);
+			try_add_workspace_npc(rbx::instance_t{ address }, player_models, player_names, seen, out);
 		}
 	}
 }
@@ -505,7 +940,24 @@ void cache::run()
 
 			rbx::player_t local_player_obj{ memory->read<std::uint64_t>(game::players.address + Offsets::Player::LocalPlayer) };
 
+			// Some games place characters into non-team containers (Workspace.Characters,
+			// ReplicatedStorage._PVS_CulledCharacters, ...). Only trust the parent-folder
+			// fallback when players actually have differing TeamColor values.
+			std::unordered_set<int> distinct_team_colors;
+			for (rbx::player_t& player : players)
+			{
+				try
+				{
+					distinct_team_colors.insert(memory->read<int>(player.address + Offsets::Player::TeamColor));
+				}
+				catch (...) {}
+			}
+			const bool has_team_color_variety = distinct_team_colors.size() >= 2;
+
 			std::unordered_set<std::uint64_t> player_model_addresses;
+			std::unordered_set<std::string> player_names;
+			player_names.reserve(players.size());
+			bool any_attribute_team = false;
 
 			for (rbx::player_t& player : players)
 			{
@@ -515,6 +967,8 @@ void cache::run()
 				entity.name = player.get_name();
 				entity.display_name = player.get_display_name();
 				entity.team = memory->read<std::uint64_t>(player.address + Offsets::Player::Team);
+				if (!entity.name.empty())
+					player_names.insert(entity.name);
 
 				// Read team color from Team instance's BrickColor
 				if (entity.team != 0 && entity.team != 0xFFFFFFFFFFFFFFFF)
@@ -526,22 +980,71 @@ void cache::run()
 					catch (...) {}
 				}
 
+				// Games like BloxStrike expose teams through instance attributes
+				// (Player attribute "Team" = "Terrorists"/"Counter-Terrorists").
+				entity_attribute_data_t player_attributes;
+				read_entity_attributes(player.address, player_attributes);
+				if (player_attributes.has_team)
+				{
+					entity.team = team_name_to_id(player_attributes.team);
+					entity.team_name = player_attributes.team;
+					any_attribute_team = true;
+				}
+				if (player_attributes.has_health)
+				{
+					entity.health = static_cast<float>(player_attributes.health);
+					entity.health_known = true;
+				}
+				if (player_attributes.has_max_health)
+					entity.max_health = static_cast<float>(player_attributes.max_health);
+				if (player_attributes.has_dead)
+					entity.dead = player_attributes.dead;
+				if (player_attributes.has_spectating)
+					entity.spectating = player_attributes.spectating;
+
 				rbx::model_instance_t model_instance = player.get_model_instance();
-				if (model_instance.address != 0)
-					player_model_addresses.insert(model_instance.address);
+				if (model_instance.address == 0)
+				{
+					// No live character model (dead/respawn/loading). Keep the local
+					// player identity for self/team checks, but never publish a part-less
+					// entity to ESP/aimbot/silentaim/triggerbot target caches.
+					if (local_player_obj.address != 0 && player.address == local_player_obj.address)
+						local_entity = entity;
+					continue;
+				}
+				player_model_addresses.insert(model_instance.address);
+
+				entity_attribute_data_t model_attributes;
+				read_entity_attributes(model_instance.address, model_attributes);
+				if (entity.team == 0 && model_attributes.has_team)
+				{
+					entity.team = team_name_to_id(model_attributes.team);
+					entity.team_name = model_attributes.team;
+					any_attribute_team = true;
+				}
+				if (!entity.health_known && model_attributes.has_health)
+				{
+					entity.health = static_cast<float>(model_attributes.health);
+					entity.health_known = true;
+				}
+				if (entity.max_health <= 0.0f && model_attributes.has_max_health)
+					entity.max_health = static_cast<float>(model_attributes.max_health);
+				if (!player_attributes.has_dead && model_attributes.has_dead)
+					entity.dead = model_attributes.dead;
+				if (!player_attributes.has_spectating && model_attributes.has_spectating)
+					entity.spectating = model_attributes.spectating;
 
 				// Fallback: if no native Team pointer, use character model's parent address
-				// as team identifier. In team-based games (e.g. Rivals) characters of the
-				// same team share the same workspace folder -> same parent address = same team.
-				if (entity.team == 0 && model_instance.address != 0)
+				// as team identifier. In team-based games characters of the same team share
+				// the same team folder under Workspace. Generic containers (Workspace.Characters,
+				// PVS culls) are not teams, so restrict this to real team folders inside
+				// Workspace and require TeamColor variety.
+				if (entity.team == 0 && has_team_color_variety)
 				{
 					try {
 						std::uint64_t parent_addr = memory->read<std::uint64_t>(model_instance.address + Offsets::Instance::Parent);
 						const std::uint64_t workspace_addr = workspace.address != 0 ? workspace.address : game::workspace.address;
-						// Characters parented directly to Workspace must not all share
-						// the Workspace address as their "team".
-						if (parent_addr != 0 && parent_addr != 0xFFFFFFFFFFFFFFFF &&
-							parent_addr != workspace_addr && parent_addr != game::players.address)
+						if (is_workspace_team_folder(parent_addr, workspace_addr, game::players.address))
 							entity.team = parent_addr;
 					}
 					catch (...) {}
@@ -598,8 +1101,17 @@ void cache::run()
 				if (entity.humanoid.address != 0)
 				{
 					entity.rig_type = entity.humanoid.get_rig_type();
+					if (entity.rig_type == 0 && infer_rig_type_from_parts(entity.parts) == 1)
+						entity.rig_type = 1;
 					entity.health = memory->read<float>(entity.humanoid.address + Offsets::Humanoid::Health);
 					entity.max_health = memory->read<float>(entity.humanoid.address + Offsets::Humanoid::MaxHealth);
+					entity.health_known = true;
+				}
+				else
+				{
+					// Rig without Humanoid (e.g. CS-like UGC characters): derive R15
+					// from the captured body parts so ESP uses the R15 layout.
+					entity.rig_type = infer_rig_type_from_parts(entity.parts);
 				}
 
 				// MM2 role detection: Knife=Murderer, Gun/Revolver=Sheriff, else=Innocent
@@ -666,7 +1178,8 @@ void cache::run()
 			// detection is unreliable for this game (e.g. all characters share the same
 			// workspace parent, or the game doesn't use native Roblox teams).
 			// Reset to 0 so team check becomes a no-op instead of skipping everyone.
-			if (temp_cache.size() > 1)
+			// Trust explicit attribute teams even if only one team is currently present.
+			if (!any_attribute_team && temp_cache.size() > 1)
 			{
 				std::unordered_set<std::uint64_t> distinct_teams;
 				for (const auto& e : temp_cache)
@@ -682,10 +1195,11 @@ void cache::run()
 				}
 			}
 
-			// Add humanoid NPC/bot rigs under Workspace that are not backed by a
-			// Player instance (e.g. Workspace.BotRigs). Done after the player team
-			// sanity check so neutral NPCs cannot affect player team detection.
-			scan_workspace_npcs(workspace.address != 0 ? workspace : game::workspace, player_model_addresses, temp_cache);
+			// Add humanoid/attr-driven NPC/bot rigs under Workspace that are not
+			// backed by a Player instance (e.g. Workspace.BotRigs, BloxStrike
+			// Workspace.Characters bots). Done after the player team sanity check
+			// so neutral NPCs cannot affect player team detection.
+			scan_workspace_npcs(workspace.address != 0 ? workspace : game::workspace, player_model_addresses, player_names, temp_cache);
 
 			// Safety net: when native team detection works, mirror the local team
 			// onto FriendMarker-classified bots so older .team comparisons also
@@ -739,6 +1253,7 @@ void cache::run()
 					{
 						log << "[cache] local=" << (local_entity.name.empty() ? "?" : local_entity.name)
 							<< " local_team=" << local_entity.team
+							<< " local_team_name=" << (local_entity.team_name.empty() ? "-" : local_entity.team_name)
 							<< " offset_team=" << Offsets::Player::Team
 							<< " players=" << player_count
 							<< " npcs=" << npc_count
@@ -760,13 +1275,15 @@ void cache::run()
 
 						for (const auto& e : temp_cache)
 						{
-							if (!e.is_npc)
-								continue;
-							log << "  npc name=" << e.name
+							log << "  " << (e.is_npc ? "npc" : "player")
+								<< " name=" << e.name
 								<< " hint=" << e.teammate_hint
 								<< " team=" << e.team
+								<< " team_name=" << (e.team_name.empty() ? "-" : e.team_name)
 								<< " same_team=" << cache::is_same_team(e, local_entity)
 								<< " health=" << e.health
+								<< " health_known=" << e.health_known
+								<< " dead=" << e.dead
 								<< " knocked=" << e.knocked
 								<< "\n";
 						}

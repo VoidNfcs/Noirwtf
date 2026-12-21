@@ -164,18 +164,126 @@ namespace
 			className == "SmoothVoxelPart" ||
 			className == "PartOperation";
 	}
-}
 
-void c_wallcheck::find_valid_parts(std::vector<rbx::instance_t> instances, std::vector<rbx::primitive_t>& valid, std::int32_t depth) {
+	// Character rigs without a Humanoid (e.g. BloxStrike's custom R15 rigs and
+	// ragdolls) must not be treated as map obstacles: otherwise players block
+	// line-of-sight rays to themselves and to other players. Some rigs/ragdolls
+	// have no Head child, so body markers alone are enough to recognize them.
+	static bool looks_like_character_rig(const rbx::instance_t& model)
+	{
+		bool has_head = false;
+		bool has_body = false;
+
+		for (const rbx::instance_t& child : model.get_children<rbx::instance_t>())
+		{
+			const std::string name = child.get_name();
+			if (name == "HumanoidRootPart" ||
+				name == "UpperTorso" ||
+				name == "LowerTorso" ||
+				name == "CharacterArmor")
+				return true;
+
+			if (name == "Head")
+				has_head = true;
+			else if (name == "Torso" ||
+				name == "Left Arm" || name == "Right Arm" ||
+				name == "Left Leg" || name == "Right Leg" ||
+				name == "LeftUpperArm" || name == "RightUpperArm" ||
+				name == "LeftLowerArm" || name == "RightLowerArm" ||
+				name == "LeftUpperLeg" || name == "RightUpperLeg" ||
+				name == "LeftLowerLeg" || name == "RightLowerLeg")
+				has_body = true;
+
+			if (has_head && has_body)
+				return true;
+		}
+
+		return false;
+	}
+
+	// Top-level Workspace folders that hold characters, ragdolls, transient
+	// effects (footprints, bullet/impact markers, smoke) or third-person weapon
+	// viewmodels. These are not static map geometry and must not block
+	// visibility rays or clutter the radar.
+	static bool is_dynamic_workspace_folder(const std::string& name)
+	{
+		return name == "Characters" ||
+			name == "Debris" ||
+			name == "ThirdPersonWeaponStash";
+	}
+
+	static std::uint64_t hash_workspace_signature(std::uint64_t hash, std::uint64_t value)
+	{
+		hash ^= value;
+		hash *= 1099511628211ull;
+		return hash;
+	}
+
+	// Cheap fingerprint of the map containers so periodic cache checks can skip
+	// the expensive full rebuild when the map has not changed.
+	static std::uint64_t compute_workspace_signature(const rbx::instance_t& workspace, const std::vector<rbx::instance_t>& children)
+	{
+		std::uint64_t signature = 14695981039346656037ull;
+		signature = hash_workspace_signature(signature, workspace.address);
+
+		std::uint64_t included_children = 0;
+		for (const rbx::instance_t& child : children)
+		{
+			const std::string className = child.get_class_name();
+			const std::string name = child.get_name();
+
+			if (className == "Camera" || className == "Terrain")
+				continue;
+			if (className == "Folder" && is_dynamic_workspace_folder(name))
+				continue;
+			if (className == "Part" && name == "SmokeVolumeQuery")
+				continue;
+
+			++included_children;
+			signature = hash_workspace_signature(signature, child.address);
+
+			if (className == "Model" && name == "Map")
+			{
+				const std::vector<rbx::instance_t> map_children = child.get_children<rbx::instance_t>();
+				signature = hash_workspace_signature(signature, static_cast<std::uint64_t>(map_children.size()));
+				for (const rbx::instance_t& map_child : map_children)
+					signature = hash_workspace_signature(signature, map_child.address);
+			}
+		}
+		signature = hash_workspace_signature(signature, included_children);
+
+		return signature;
+	}
+
+	}
+
+void c_wallcheck::find_valid_parts(const std::vector<rbx::instance_t>& instances, std::vector<rbx::primitive_t>& valid, std::int32_t depth, wallcheck_geometry_t& out) {
 	if (depth > 96)
 		return;
 
-	for (rbx::instance_t child : instances) {
-		std::string className = child.get_class_name();
+	for (const rbx::instance_t& child : instances) {
+		const std::string className = child.get_class_name();
 
 		if (is_basepart_class(className)) {
+			// Fully transparent / invisible parts (e.g. BloxStrike Ambience
+			// boundary parts like Part:Outside) are not visual obstacles and
+			// would otherwise block every visibility ray on the map.
+			float transparency = 0.0f;
+			try
+			{
+				transparency = memory->read<float>(child.address + Offsets::BasePart::Transparency);
+			}
+			catch (...)
+			{
+				transparency = 0.0f;
+			}
+			if (std::isfinite(transparency) && transparency >= 0.95f)
+				continue;
+
 			rbx::part_t part(child.address);
 			rbx::primitive_t prim = part.get_primitive();
+			if (!prim.address)
+				continue;
 			valid.push_back(prim);
 
 			math::vector3 center = prim.get_position();
@@ -188,85 +296,107 @@ void c_wallcheck::find_valid_parts(std::vector<rbx::instance_t> instances, std::
 			if (!std::isfinite(mn) || !std::isfinite(mx) || mn < 0.08f || mx > 8000.f)
 				continue;
 
-			const bool for_raycast = mx <= 200.f && mn >= 0.1f;
+			// Huge thick mesh shells (plaza woodwork, road/ground overlays) are
+			// concave decorations whose single OBB covers large open areas. They
+			// produce false "blocked" hits for rays that never actually touch the
+			// mesh, so keep them in radar geometry but out of the obstacle set.
+			// Thin large walls/panels (one dimension <= 4) and solid Part boxes
+			// are exact/valid blockers and remain in the obstacle list.
+			const bool mesh_shell_class =
+				className == "MeshPart" ||
+				className == "UnionOperation" ||
+				className == "PartOperation" ||
+				className == "SmoothVoxelPart" ||
+				className == "TriangleMeshPart";
+			const bool oversized_mesh_shell = mesh_shell_class && mx > 60.f && mn > 4.f;
+			const bool for_raycast = mx <= 200.f && mn >= 0.1f && !oversized_mesh_shell;
 
 			rbx::obb obb(center, size, cf);
 			const std::uint32_t col = read_part_color_rgba(child.address, prim.address);
 
 			if (for_raycast)
-			{
-				obstacles.push_back(obb);
-				obstacle_colors.push_back(col);
-			}
-			radar_geometry.push_back(obb);
-			radar_geometry_colors.push_back(col);
+				out.obstacles.push_back(obb);
+			out.radar_geometry.push_back(obb);
+			out.radar_geometry_colors.push_back(col);
 		}
 		if (className == "Folder") {
-			find_valid_parts(child.get_children<rbx::instance_t>(), valid, depth + 1);
+			if (depth == -1 && is_dynamic_workspace_folder(child.get_name()))
+				continue;
+			find_valid_parts(child.get_children<rbx::instance_t>(), valid, depth + 1, out);
 		}
 		else if (className == "Model") {
 			rbx::instance_t humanoid = child.find_first_child_by_class("Humanoid");
-			if (humanoid.address != 0) {
+			if (humanoid.address != 0 || looks_like_character_rig(child))
 				continue;
-			}
-			find_valid_parts(child.get_children<rbx::instance_t>(), valid, depth + 1);
+			find_valid_parts(child.get_children<rbx::instance_t>(), valid, depth + 1, out);
 		}
 		else if (className == "Actor" || className == "WorldRoot" || className == "WorldModel") {
-			find_valid_parts(child.get_children<rbx::instance_t>(), valid, depth + 1);
+			find_valid_parts(child.get_children<rbx::instance_t>(), valid, depth + 1, out);
 		}
 	}
 }
 
 bool c_wallcheck::cache_workspace() {
-	// throttle: rebuild at most once every 400ms
-	static auto s_last = std::chrono::steady_clock::time_point{};
 	const auto now = std::chrono::steady_clock::now();
-	if (!obstacles.empty() &&
-		std::chrono::duration_cast<std::chrono::milliseconds>(now - s_last).count() < 400)
-		return true;
+	std::lock_guard<std::mutex> build_lock(build_mtx_);
 
-	if (game::datamodel.address == 0) {
+	if (game::datamodel.address == 0)
 		return false;
-	}
 
 	rbx::instance_t workspace = game::datamodel.find_first_child_by_class("Workspace");
-	if (workspace.address == 0) {
+	if (workspace.address == 0)
 		return false;
+
+	const std::vector<rbx::instance_t> children = workspace.get_children<rbx::instance_t>();
+	const std::uint64_t signature = compute_workspace_signature(workspace, children);
+
+	const std::shared_ptr<const wallcheck_geometry_t> current = get_snapshot();
+	if (current && !current->obstacles.empty()) {
+		if (signature == last_signature_)
+			return true;
+		if (last_build_.time_since_epoch().count() != 0 &&
+			std::chrono::duration_cast<std::chrono::milliseconds>(now - last_build_).count() < 400)
+			return true;
 	}
 
-	obstacles.clear();
-	obstacle_colors.clear();
-	radar_geometry.clear();
-	radar_geometry_colors.clear();
-	parts.clear();
-
-	std::vector<rbx::instance_t> children = workspace.get_children<rbx::instance_t>();
-
+	auto built = std::make_shared<wallcheck_geometry_t>();
 	std::vector<rbx::primitive_t> valid;
-	find_valid_parts(children, valid, -1);
+	find_valid_parts(children, valid, -1, *built);
 
-	if (valid.empty()) {
+	if (valid.empty())
 		return false;
-	}
 
-	parts = valid;
-	s_last = now;
+	std::shared_ptr<const wallcheck_geometry_t> published = built;
+	{
+		std::lock_guard<std::mutex> lock(snapshot_mtx_);
+		snapshot_ = published;
+	}
+	last_signature_ = signature;
+	last_build_ = now;
 	return true;
 }
 
-bool c_wallcheck::is_visible(const math::vector3& origin, const math::vector3& target) {
-	if (obstacles.empty())
-		cache_workspace();
+std::shared_ptr<const wallcheck_geometry_t> c_wallcheck::get_snapshot() const {
+	std::lock_guard<std::mutex> lock(snapshot_mtx_);
+	return snapshot_;
+}
 
-	if (obstacles.empty())
+bool c_wallcheck::is_visible(const math::vector3& origin, const math::vector3& target) {
+	std::shared_ptr<const wallcheck_geometry_t> snapshot = get_snapshot();
+	if (!snapshot || snapshot->obstacles.empty()) {
+		cache_workspace();
+		snapshot = get_snapshot();
+	}
+
+	if (!snapshot || snapshot->obstacles.empty())
 		return true;
 
 	math::vector3 dir = (target - origin).normalized();
 	float distance = (target - origin).length();
 
 	// shrink ray 1.5 studs at both ends:
-	// — avoids false blocks from geometry around the camera position
-	// — avoids false blocks from the floor/ground the target is standing on
+	// - avoids false blocks from geometry around the camera position
+	// - avoids false blocks from the floor/ground the target is standing on
 	//   (HRP is at hip height, often inside or just above the floor OBB)
 	const float shrink = 1.5f;
 	if (distance <= shrink * 2.0f)
@@ -275,7 +405,14 @@ bool c_wallcheck::is_visible(const math::vector3& origin, const math::vector3& t
 	const math::vector3 test_origin = origin + dir * shrink;
 	const float test_distance = distance - shrink * 2.0f;
 
-	for (const rbx::obb& box : get_obstacles()) {
+	for (const rbx::obb& box : snapshot->obstacles) {
+		// Large concave map meshes (plaza shells, roads, floors) often have an
+		// OBB that covers open space around the camera or the target. If either
+		// ray endpoint is inside such a box, treating it as a blocker produces
+		// a bogus t=0 hit that hides every player in the lobby. Skip boxes that
+		// contain an endpoint; real walls between the two endpoints still block.
+		if (box.contains(origin) || box.contains(target)) continue;
+
 		float max_obb_extent = max(max(box.half_size.x, box.half_size.y), box.half_size.z);
 
 		float dist_to_center = (box.center - test_origin).length();
@@ -292,13 +429,17 @@ bool c_wallcheck::is_visible(const math::vector3& origin, const math::vector3& t
 void c_wallcheck::draw_debug() {
 	return;
 
+	const std::shared_ptr<const wallcheck_geometry_t> snapshot = get_snapshot();
+	if (!snapshot)
+		return;
+
 	const math::matrix4 view = game::visengine.get_viewmatrix();
 	const math::vector2 dims = game::visengine.get_dimensions();
 	ImDrawList* draw = ImGui::GetBackgroundDrawList();
 
 	const ImU32 box_color = IM_COL32(255, 0, 255, 255);
 
-	for (const rbx::obb& box : obstacles) {
+	for (const rbx::obb& box : snapshot->obstacles) {
 		math::vector3 corners[8];
 
 		for (int i = 0; i < 8; ++i) {
@@ -344,16 +485,4 @@ void c_wallcheck::draw_debug() {
 			}
 		}
 	}
-}
-
-const std::vector<rbx::obb>& c_wallcheck::get_obstacles() {
-	return obstacles;
-}
-
-const std::vector<rbx::obb>& c_wallcheck::get_radar_geometry() const {
-	return radar_geometry;
-}
-
-const std::vector<std::uint32_t>& c_wallcheck::get_radar_geometry_colors() const {
-	return radar_geometry_colors;
 }

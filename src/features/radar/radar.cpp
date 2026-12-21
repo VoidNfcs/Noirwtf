@@ -301,8 +301,11 @@ void radar::run()
 
 	draw->AddRectFilled(rmin, rmax, IM_COL32(52, 48, 44, 210));
 
-	const std::vector<rbx::obb>& geom = wallcheck->get_radar_geometry();
-	const std::vector<std::uint32_t>& geom_colors = wallcheck->get_radar_geometry_colors();
+	const std::shared_ptr<const wallcheck_geometry_t> geometry = wallcheck->get_snapshot();
+	static const std::vector<rbx::obb> empty_geometry;
+	static const std::vector<std::uint32_t> empty_geometry_colors;
+	const std::vector<rbx::obb>& geom = geometry ? geometry->radar_geometry : empty_geometry;
+	const std::vector<std::uint32_t>& geom_colors = geometry ? geometry->radar_geometry_colors : empty_geometry_colors;
 
 	std::vector<map_piece_t> pieces;
 	pieces.reserve(geom.size());

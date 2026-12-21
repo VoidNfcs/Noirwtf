@@ -38,6 +38,33 @@ namespace Offsets {
         inline uintptr_t ActiveAnimations = 0x920;
     }
 
+    namespace Attribute {
+        inline uintptr_t Key = 0x0;
+        inline uintptr_t Size = 0x58;
+        inline uintptr_t TypeDesc = 0x8;
+        inline uintptr_t Value = 0x18;
+    }
+
+    namespace AttributeContainer {
+        inline uintptr_t Mode = 0x0;
+        inline uintptr_t FlatEntries = 0x8;
+        inline uintptr_t FlatCount = 0x10;
+        inline uintptr_t BitsetStartWord = 0x10;
+        inline uintptr_t MapCapacityLog2 = 0x14;
+        inline uintptr_t MapCapacity = 0xc;
+        inline uintptr_t BitsetWords = 0x18;
+        inline uintptr_t MapBuckets = 0x20;
+        inline uintptr_t MapEntries = 0x28;
+        inline uintptr_t EntryStride = 0x58;
+    }
+
+    namespace AttributeEntry {
+        inline uintptr_t Name = 0x0;
+        inline uintptr_t Type = 0x8;
+        inline uintptr_t ValueVTable = 0x10;
+        inline uintptr_t ValueStorage = 0x18;
+    }
+
     namespace Atmosphere {
         inline uintptr_t Color = 0xa0;
         inline uintptr_t Decay = 0xac;
@@ -137,6 +164,15 @@ namespace Offsets {
     namespace ColorGradingEffect {
         inline uintptr_t Enabled = 0x98;
         inline uintptr_t TonemapperPreset = 0xa0;
+    }
+
+    namespace ComponentMap {
+        inline uintptr_t ClassDescriptor = 0x18;
+        inline uintptr_t Components = 0x38;
+        inline uintptr_t EntryId = 0x8;
+        inline uintptr_t EntryStride = 0x10;
+        inline uintptr_t SmallEnd = 0x8;
+        inline uintptr_t SmallStart = 0x0;
     }
 
     namespace DataModel {
@@ -261,6 +297,7 @@ namespace Offsets {
         inline uintptr_t ClassBase = 0x1b8;
         inline uintptr_t ClassDescriptor = 0x18;
         inline uintptr_t ClassName = 0x8;
+        inline uintptr_t ComponentMap = 0x38;
         inline uintptr_t Name = 0x0;
         inline uintptr_t NameContainer = 0x68;
         inline uintptr_t Parent = 0x60;

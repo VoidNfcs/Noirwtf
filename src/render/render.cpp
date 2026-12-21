@@ -1395,25 +1395,20 @@ void render_t::render_visuals()
 		wallcheck->draw_debug();
 	}
 
-	static bool radar_wallcheck_cached = false;
-	static auto last_cache_time = std::chrono::steady_clock::now();
-	auto now = std::chrono::steady_clock::now();
-	if (settings::visuals::radar_enabled)
+	// Keep the wallcheck map snapshot fresh regardless of radar visibility:
+	// cache_workspace() cheaply fingerprint-checks the map and only rebuilds
+	// when the map actually changed. Retry quickly until the first map loads.
+	static bool wallcheck_ready = false;
+	static auto last_wallcheck_check = std::chrono::steady_clock::time_point{};
+	const auto wallcheck_now = std::chrono::steady_clock::now();
+	const auto wallcheck_interval = wallcheck_ready ? 5000 : 500;
+	if (!wallcheck_ready ||
+		std::chrono::duration_cast<std::chrono::milliseconds>(wallcheck_now - last_wallcheck_check).count() >= wallcheck_interval)
 	{
-		bool should_cache = !radar_wallcheck_cached;
-		if (!should_cache && std::chrono::duration_cast<std::chrono::seconds>(now - last_cache_time).count() > 5)
-			should_cache = true;
-		if (should_cache)
-		{
-			const auto cache_start = std::chrono::steady_clock::now();
-			radar_wallcheck_cached = wallcheck->cache_workspace();
-			last_cache_time = now;
-			log_stall("wallcheck_cache", ms_since(cache_start));
-		}
-	}
-	else
-	{
-		radar_wallcheck_cached = false;
+		const auto cache_start = std::chrono::steady_clock::now();
+		wallcheck_ready = wallcheck->cache_workspace();
+		last_wallcheck_check = wallcheck_now;
+		log_stall("wallcheck_cache", ms_since(cache_start));
 	}
 
 	stage_start = std::chrono::steady_clock::now();

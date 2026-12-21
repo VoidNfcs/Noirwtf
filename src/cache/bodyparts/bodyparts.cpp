@@ -67,6 +67,12 @@ namespace bodyparts
 				names.push_back("Right Leg");
 			}
 		}
+		else if (!part_type.empty())
+		{
+			// Allow callers to query game-specific/raw part names directly
+			// (e.g. UpperTorso/LowerTorso/Torso fallbacks for custom rigs).
+			names.push_back(part_type);
+		}
 
 		return names;
 	}

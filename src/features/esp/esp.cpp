@@ -1259,7 +1259,7 @@ static void draw_player_skeleton(const cache::entity_t& entity,
 				 a.z + (b.z - a.z) * t };
 		};
 
-	const bool r15 = (entity.rig_type == 1);
+	const bool r15 = bodyparts::is_r15(entity);
 
 	if (!r15) {
 		// ── R6 ──────────────────────────────────────────────────────────────
@@ -1656,7 +1656,7 @@ void esp::run()
 
 		// Optimized part iteration - cache method calls and reduce redundant operations
 		bool has_any_valid_part = false;
-		const bool is_r15 = (entity.rig_type == 1);
+		const bool is_r15 = bodyparts::is_r15(entity);
 
 		for (const auto& parts : entity.parts)
 		{
@@ -1955,12 +1955,13 @@ void esp::run()
 
 		bool want_healthbar = is_local_player ? settings::visuals::client_healthbar : settings::visuals::healthbar;
 		float healthbar_fade = is_local_player ? g_esp_fade_state.client_healthbar_opacity : g_esp_fade_state.healthbar_opacity;
-		if (want_healthbar && entity.humanoid.address != 0 && entity.max_health > 0.f)
+		const std::uint64_t health_state_key = entity.humanoid.address != 0 ? entity.humanoid.address : entity.instance.address;
+		if (want_healthbar && entity.health_known && entity.max_health > 0.f)
 		{
 			const float raw_health = entity.health;
 			const float max_health = entity.max_health;
 
-			health_smooth_state_t& state = g_health_smooth_states[entity.humanoid.address];
+			health_smooth_state_t& state = g_health_smooth_states[health_state_key];
 			state.smooth_health += (raw_health - state.smooth_health) * 0.15f;
 			state.smooth_health = helper::clamp(state.smooth_health, 0.0f, max_health);
 
@@ -2034,12 +2035,12 @@ void esp::run()
 
 		bool want_health_percent = is_local_player ? settings::visuals::client_health_percent : settings::visuals::health_percent;
 		float health_percent_fade = is_local_player ? g_esp_fade_state.client_health_percent_opacity : g_esp_fade_state.health_percent_opacity;
-		if (want_health_percent && entity.humanoid.address != 0 && entity.max_health > 0.f)
+		if (want_health_percent && entity.health_known && entity.max_health > 0.f)
 		{
 			float raw_health = entity.health;
 			float max_health = entity.max_health;
 
-			health_smooth_state_t& state = g_health_smooth_states[entity.humanoid.address];
+			health_smooth_state_t& state = g_health_smooth_states[health_state_key];
 			state.smooth_health += (raw_health - state.smooth_health) * 0.15f;
 			state.smooth_health = max(0.0f, min(state.smooth_health, max_health));
 
